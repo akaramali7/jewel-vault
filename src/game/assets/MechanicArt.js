@@ -226,9 +226,62 @@ export function generateMechanicTextures(scene) {
     ctx.fill();
   });
 
-  // 3. Wooden & Heavy Iron Chests
-  reg(scene, ASSET_KEYS.chest2, 192, 192, (ctx) => drawChest(ctx, false, 2));
-  reg(scene, ASSET_KEYS.chest1, 192, 192, (ctx) => drawChest(ctx, false, 1));
+  // 3. Wooden (user-provided artwork) & Heavy Iron Chests
+  const drawWoodenChest = (ctx, hp) => {
+    const tex = scene.textures.exists(ASSET_KEYS.woodenChest)
+      ? scene.textures.get(ASSET_KEYS.woodenChest)
+      : null;
+    const src = tex && tex.getSourceImage ? tex.getSourceImage() : null;
+    if (!src) {
+      drawChest(ctx, false, hp);
+      return;
+    }
+
+    // Soft grounded shadow matching the board's lighting
+    ctx.save();
+    ctx.shadowColor = 'rgba(20, 8, 2, 0.48)';
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 6;
+    ctx.drawImage(src, 4, 4, 184, 184);
+    ctx.restore();
+
+    // Clear feedback on damaged state (hp === 1): warm golden glow along lid seam + crack
+    if (hp === 1) {
+      ctx.save();
+      const glowLeft = ctx.createLinearGradient(12, 76, 12, 102);
+      glowLeft.addColorStop(0, 'rgba(255,244,140,0)');
+      glowLeft.addColorStop(0.5, 'rgba(255,236,110,0.92)');
+      glowLeft.addColorStop(1, 'rgba(255,244,140,0)');
+      ctx.fillStyle = glowLeft;
+      ctx.fillRect(10, 76, 62, 26);
+      ctx.fillRect(120, 76, 62, 26);
+
+      ctx.strokeStyle = '#fff5b8';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.shadowColor = 'rgba(255, 210, 60, 0.9)';
+      ctx.shadowBlur = 6;
+      ctx.beginPath();
+      ctx.moveTo(74, 40);
+      ctx.lineTo(86, 56);
+      ctx.lineTo(79, 72);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(42, 18, 4, 0.72)';
+      ctx.lineWidth = 2;
+      ctx.shadowBlur = 0;
+      ctx.beginPath();
+      ctx.moveTo(74, 40);
+      ctx.lineTo(86, 56);
+      ctx.lineTo(79, 72);
+      ctx.stroke();
+      ctx.restore();
+    }
+  };
+
+  reg(scene, ASSET_KEYS.chest2, 192, 192, (ctx) => drawWoodenChest(ctx, 2));
+  reg(scene, ASSET_KEYS.chest1, 192, 192, (ctx) => drawWoodenChest(ctx, 1));
   reg(scene, ASSET_KEYS.heavyChest3, 192, 192, (ctx) => drawChest(ctx, true, 3));
   reg(scene, ASSET_KEYS.heavyChest2, 192, 192, (ctx) => drawChest(ctx, true, 2));
   reg(scene, ASSET_KEYS.heavyChest1, 192, 192, (ctx) => drawChest(ctx, true, 1));

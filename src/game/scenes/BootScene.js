@@ -57,6 +57,7 @@ export class BootScene extends Phaser.Scene {
     this.load.image(ASSET_KEYS.gemsSheet, ASSET_PATHS.gemsSheet);
     this.load.image(ASSET_KEYS.levelMapBg, ASSET_PATHS.levelMapBg);
     this.load.image(ASSET_KEYS.mapChest, ASSET_PATHS.mapChest);
+    this.load.image(ASSET_KEYS.woodenChest, ASSET_PATHS.woodenChest);
   }
 
   create() {

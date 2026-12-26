@@ -161,6 +161,7 @@ export const ASSET_KEYS = {
   shard: 'fx_shard',
   levelMapBg: 'level_map_bg',
   mapChest: 'map_chest',
+  woodenChest: 'wooden_chest_art',
 };
 
 export const SPECIAL_TYPES = {
@@ -183,6 +184,7 @@ export const ASSET_PATHS = {
   gemsSheet: '/assets/aistudio/file_00000000672c924688b6c57f5b25e96d_f20632f0.png',
   levelMapBg: '/assets/aistudio/7bebe27d-534f-46d0-b607-f0ec35512b3f_bf8680ed.jpeg',
   mapChest: '/chest.png',
+  woodenChest: '/wooden-chest.png',
 };
 
 /**
