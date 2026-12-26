@@ -21,6 +21,7 @@ import {
 import { getNextAffordableBuilding } from '../config/villageConfig.js';
 import { CELL_TYPES, MatchEngine } from '../core/MatchEngine.js';
 import { progressStore } from '../core/ProgressStore.js';
+import { piAuth } from '../core/PiAuth.js';
 import { soundManager } from '../assets/SoundManager.js';
 import {
   TUTORIAL_DEFINITIONS,
@@ -3776,12 +3777,74 @@ export class GameScene extends Phaser.Scene {
     return btn;
   }
 
+  _makePiPaymentButton(x, y, w, h, label, onClick) {
+    const btn = this.add.container(x, y);
+    const g = this.add.graphics();
+    g.fillStyle(0x2a0f44, 1);
+    g.fillRoundedRect(-w / 2, -h / 2 + 5, w, h, 20);
+    g.fillGradientStyle(0x7c3eb5, 0x7c3eb5, 0x4b1d78, 0x4b1d78, 1);
+    g.fillRoundedRect(-w / 2, -h / 2, w, h, 20);
+    g.fillStyle(0xffffff, 0.22);
+    g.fillRoundedRect(-w / 2 + 12, -h / 2 + 6, w - 24, 18, 9);
+    g.lineStyle(3, 0xf2c94c, 0.96);
+    g.strokeRoundedRect(-w / 2 + 2, -h / 2 + 2, w - 4, h - 4, 18);
+    btn.add(g);
+
+    const coinX = -w / 2 + 34;
+    const coin = this.add.graphics();
+    coin.fillStyle(0xf2c94c, 1);
+    coin.fillCircle(coinX, 0, 18);
+    coin.lineStyle(2, 0xfff3c2, 0.95);
+    coin.strokeCircle(coinX, 0, 17);
+    btn.add(coin);
+
+    btn.add(
+      this.add
+        .text(coinX, -1, 'π', {
+          fontFamily: 'Georgia, serif',
+          fontSize: '23px',
+          fontStyle: '700',
+          color: '#431a66',
+        })
+        .setOrigin(0.5)
+    );
+
+    const labelText = this.add
+      .text(18, -1, label, {
+        fontFamily: FONTS.ui,
+        fontSize: '24px',
+        fontStyle: '800',
+        color: '#fff8e7',
+        stroke: '#2c1045',
+        strokeThickness: 4,
+      })
+      .setOrigin(0.5);
+    btn.add(labelText);
+
+    const hit = this.add.rectangle(0, 0, w, h, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+    hit.on('pointerdown', () => this.tweens.add({ targets: btn, scale: 0.95, duration: 70 }));
+    hit.on('pointerup', () => {
+      this.tweens.add({ targets: btn, scale: 1, duration: 85 });
+      this.soundMgr.unlock();
+      this.soundMgr.playSelect();
+      onClick();
+    });
+    hit.on('pointerout', () => this.tweens.add({ targets: btn, scale: 1, duration: 85 }));
+    btn.add(hit);
+
+    btn.setData('labelText', labelText);
+    btn.setData('hit', hit);
+    return btn;
+  }
+
   _showEndModal(isWin, earnedStars = 1, earnedBoosters = [], replayInfo = null) {
     this._clearModal();
     this._stopHint();
 
     const container = this.add.container(0, 0).setDepth(40);
     this.modalGroup = container;
+    const modalRunId = this.runId;
+    const showPiExtraMoves = !isWin && !(this.level && this.level.isTimed);
 
     const scrim = this.add
       .rectangle(VIEWPORT.centerX, VIEWPORT.centerY, VIEWPORT.width, VIEWPORT.height, 0x1e1107, 0.56)
@@ -3789,7 +3852,7 @@ export class GameScene extends Phaser.Scene {
     container.add(scrim);
 
     const cw = 544;
-    const ch = isWin ? 646 : 520;
+    const ch = isWin ? 646 : showPiExtraMoves ? 628 : 520;
     const fitScale = () =>
       Math.min(1, (VIEWPORT.width - 36) / cw, (VIEWPORT.height - 60) / ch);
     const card = this.add.container(VIEWPORT.centerX, VIEWPORT.centerY - 14);
@@ -4065,6 +4128,127 @@ export class GameScene extends Phaser.Scene {
         card.add(
           this._makeModalButton(90, ch / 2 - 64, 166, 56, 'Map', false, true, () => this.scene.start('MapScene'))
         );
+      }
+    } else if (showPiExtraMoves) {
+      let paymentBusy = false;
+      const statusText = this.add
+        .text(0, 14, '', {
+          fontFamily: FONTS.ui,
+          fontSize: '15.5px',
+          fontStyle: '800',
+          color: '#a61e1e',
+          align: 'center',
+          wordWrap: { width: cw - 68 },
+        })
+        .setOrigin(0.5)
+        .setVisible(false);
+      card.add(statusText);
+
+      const secondaryButtons = [];
+      let piBtn = null;
+      const setBusyUi = (busy, labelStr, msgStr = '', isError = false) => {
+        if (!container.scene || !container.active) return;
+        paymentBusy = busy;
+        const lt = piBtn ? piBtn.getData('labelText') : null;
+        if (lt) lt.setText(labelStr);
+        if (piBtn) piBtn.setAlpha(busy ? 0.78 : 1);
+        secondaryButtons.forEach((b) => b.setAlpha(busy ? 0.5 : 1));
+        if (msgStr) {
+          statusText.setColor(isError ? '#a61e1e' : '#5e3814').setText(msgStr).setVisible(true);
+        } else {
+          statusText.setVisible(false);
+        }
+      };
+
+      const handleBuyExtraMoves = async () => {
+        if (paymentBusy) return;
+        setBusyUi(true, 'Connecting…', 'Checking Pi sign-in…', false);
+
+        if (!piAuth.isSessionAuthenticated()) {
+          const authRes = await piAuth.authenticate();
+          if (!authRes || !authRes.ok) {
+            setBusyUi(
+              false,
+              '+5 Moves · 0.1 Pi',
+              (authRes && authRes.message) || 'Pi sign-in failed. Please try again.',
+              true
+            );
+            return;
+          }
+        }
+
+        setBusyUi(true, 'Processing…', 'Opening Pi payment…', false);
+        const payRes = await piAuth.createPayment(
+          {
+            amount: 0.1,
+            memo: this.isDaily
+              ? `Jewel Vault: +5 Moves (Daily ${this.dailyDateKey})`
+              : `Jewel Vault: +5 Moves (Level ${this.level.id})`,
+            metadata: {
+              type: 'extra_moves',
+              moves: 5,
+              levelId: this.isDaily ? `daily-${this.dailyDateKey}` : this.level.id,
+            },
+          },
+          {
+            onReadyForServerApproval: () => {
+              setBusyUi(true, 'Confirm…', 'Approved — confirm payment in Pi…', false);
+            },
+            onReadyForServerCompletion: () => {
+              setBusyUi(true, 'Finishing…', 'Completing payment…', false);
+            },
+          }
+        );
+
+        if (!payRes || !payRes.ok) {
+          const errMsg =
+            (payRes && payRes.message) ||
+            (payRes && payRes.cancelled ? 'Payment cancelled.' : 'Payment failed. Please try again.');
+          setBusyUi(false, '+5 Moves · 0.1 Pi', errMsg, !payRes?.cancelled);
+          return;
+        }
+
+        // Add 5 moves and resume the level ONLY after server completion succeeds.
+        if (this.runId === modalRunId && this.sys && this.sys.isActive()) {
+          this.movesLeft += 5;
+          this._refreshMovesHud(false);
+          this._clearModal();
+          this.state = STATE.IDLE;
+          this.soundMgr.playBonusTick(5);
+          this._showToast('+5 Moves!');
+          this._scheduleHint();
+        }
+      };
+
+      // Always shown directly above "Try Again" on the Out of Moves screen (no config flag hides it).
+      piBtn = this._makePiPaymentButton(0, ch / 2 - 216, 344, 68, '+5 Moves · 0.1 Pi', handleBuyExtraMoves);
+      card.add(piBtn);
+
+      const tryAgainBtn = this._makeModalButton(0, ch / 2 - 134, 290, 64, 'Try Again', true, false, () => {
+        if (paymentBusy) return;
+        this.resetLevel();
+      });
+      secondaryButtons.push(tryAgainBtn);
+      card.add(tryAgainBtn);
+
+      if (this.isDaily) {
+        const villageBtn = this._makeModalButton(-90, ch / 2 - 60, 166, 54, 'Village', false, false, () => {
+          if (paymentBusy) return;
+          this.scene.start('VillageScene');
+        });
+        const levelsBtn = this._makeModalButton(90, ch / 2 - 60, 166, 54, 'Levels', false, false, () => {
+          if (paymentBusy) return;
+          this.scene.start('MapScene');
+        });
+        secondaryButtons.push(villageBtn, levelsBtn);
+        card.add([villageBtn, levelsBtn]);
+      } else {
+        const mapBtn = this._makeModalButton(0, ch / 2 - 60, 210, 54, 'Map', false, false, () => {
+          if (paymentBusy) return;
+          this.scene.start('MapScene');
+        });
+        secondaryButtons.push(mapBtn);
+        card.add(mapBtn);
       }
     } else if (this.isDaily) {
       card.add(this._makeModalButton(0, ch / 2 - 134, 290, 68, 'Try Again', true, false, () => this.resetLevel()));

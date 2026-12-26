@@ -2,16 +2,37 @@ import { PI_CONFIG } from '../config/gameConfig.js';
 
 const USER_STORAGE_KEY = 'jewel_vault_pi_user_v1';
 const PENDING_PAYMENT_KEY = 'jewel_vault_pending_pi_payment_v1';
+const PI_SCOPES = ['username', 'payments'];
+
+function extractErrorMessage(err, fallback = 'Something went wrong. Please try again.') {
+  if (!err) return fallback;
+  if (typeof err === 'string') return err.trim().slice(0, 180) || fallback;
+  if (typeof err.message === 'string' && err.message.trim()) return err.message.trim().slice(0, 180);
+  if (typeof err.error === 'string' && err.error.trim()) return err.error.trim().slice(0, 180);
+  return fallback;
+}
+
+async function readJsonSafe(res) {
+  const text = await res.text();
+  if (!text) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { message: text.slice(0, 160) };
+  }
+}
 
 /**
- * Lightweight Pi Network authentication client wrapping the global `window.Pi` SDK.
- * Supports configurable sandbox mode, `['username', 'payments']` scopes,
- * incomplete payment tracking, and graceful guest fallback outside Pi Browser.
+ * Lightweight Pi Network authentication and payment client wrapping `window.Pi`.
+ * Always requests `['username', 'payments']` scopes (including automatic sign-in
+ * for returning users) and enforces server-side approval and completion via `/api`.
  */
 class PiAuthService {
   constructor() {
     this.initialized = false;
     this.loading = false;
+    this.sessionAuthenticated = false;
+    this.autoAuthAttempted = false;
     this.user = this._loadStoredUser();
     this.lastIncompletePayment = this._loadPendingPayment();
     this.lastError = '';
@@ -121,6 +142,7 @@ class PiAuthService {
     return {
       user: this.user ? { ...this.user } : null,
       loading: this.loading,
+      sessionAuthenticated: this.sessionAuthenticated,
       lastError: this.lastError,
       sdkAvailable: this.isSdkAvailable(),
       sandbox: Boolean(PI_CONFIG.sandbox),
@@ -134,6 +156,10 @@ class PiAuthService {
 
   isAuthenticated() {
     return Boolean(this.user && this.user.username);
+  }
+
+  isSessionAuthenticated() {
+    return Boolean(this.sessionAuthenticated && this.user && this.user.username);
   }
 
   isSdkAvailable() {
@@ -170,7 +196,6 @@ class PiAuthService {
     this._savePendingPayment(record);
     this._notify();
 
-    // Notify Vercel serverless /api/incomplete endpoint asynchronously
     const endpoint = PI_CONFIG.apiEndpoints?.incomplete || '/api/incomplete';
     try {
       fetch(endpoint, {
@@ -178,17 +203,17 @@ class PiAuthService {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ payment: record }),
       })
-        .then((res) => (res.ok ? res.json() : null))
+        .then((res) => (res.ok ? readJsonSafe(res) : null))
         .then((data) => {
-          if (data && data.success && data.status === 'completed') {
+          if (data && data.success && (data.status === 'completed' || data.status === 'cancelled')) {
             this.clearIncompletePayment();
           }
         })
         .catch(() => {
-          // Graceful fallback when running offline or in non-serverless dev
+          // Graceful fallback when running offline or in non-serverless dev.
         });
     } catch {
-      // Ignore network dispatch errors
+      // Ignore network dispatch errors.
     }
   }
 
@@ -199,68 +224,116 @@ class PiAuthService {
   }
 
   /**
-   * Helper to execute Pi payments using the Vercel /api endpoints
-   * for server-side approval and completion.
+   * Automatically re-authenticates returning users so the current Pi Browser
+   * session holds both `username` and `payments` scopes.
+   */
+  autoAuthenticateIfReturning() {
+    if (!this.isAuthenticated() || this.sessionAuthenticated || this.autoAuthAttempted) {
+      return null;
+    }
+    if (!this.isSdkAvailable()) {
+      return null;
+    }
+    this.autoAuthAttempted = true;
+    return this.authenticate();
+  }
+
+  /**
+   * Executes a Pi payment with strict server-side approval and completion via `/api`.
+   * Resolves `{ ok: true, ... }` ONLY after `/api/complete` confirms success.
    */
   async createPayment(paymentData, userCallbacks = {}) {
+    this.init();
     const pi = this._getPiSdk();
     if (!pi || typeof pi.createPayment !== 'function') {
-      return { ok: false, error: 'Pi SDK createPayment unavailable' };
+      const message = 'Open in Pi Browser to complete Pi payments.';
+      return { ok: false, stage: 'sdk_unavailable', message, error: message };
     }
 
     const approveEndpoint = PI_CONFIG.apiEndpoints?.approve || '/api/approve';
     const completeEndpoint = PI_CONFIG.apiEndpoints?.complete || '/api/complete';
 
     return new Promise((resolve) => {
+      let settled = false;
+      const finish = (payload) => {
+        if (settled) return;
+        settled = true;
+        resolve(payload);
+      };
+
       try {
         pi.createPayment(paymentData, {
           onReadyForServerApproval: async (paymentId) => {
+            if (settled) return;
             try {
               const res = await fetch(approveEndpoint, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ paymentId }),
               });
-              const data = await res.json();
+              const data = await readJsonSafe(res);
+              if (!res.ok || data?.success === false) {
+                const msg = extractErrorMessage(
+                  data,
+                  `Payment approval failed (HTTP ${res.status}).`
+                );
+                if (userCallbacks.onError) userCallbacks.onError(new Error(msg));
+                finish({ ok: false, stage: 'approve', message: msg, error: msg, paymentId });
+                return;
+              }
               if (userCallbacks.onReadyForServerApproval) {
                 userCallbacks.onReadyForServerApproval(paymentId, data);
               }
             } catch (err) {
+              const msg = extractErrorMessage(err, 'Could not reach server to approve payment.');
               if (userCallbacks.onError) userCallbacks.onError(err);
+              finish({ ok: false, stage: 'approve', message: msg, error: err, paymentId });
             }
           },
           onReadyForServerCompletion: async (paymentId, txid) => {
+            if (settled) return;
             try {
               const res = await fetch(completeEndpoint, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ paymentId, txid }),
               });
-              const data = await res.json();
+              const data = await readJsonSafe(res);
+              if (!res.ok || data?.success !== true) {
+                const msg = extractErrorMessage(
+                  data,
+                  `Payment completion failed (HTTP ${res.status}).`
+                );
+                if (userCallbacks.onError) userCallbacks.onError(new Error(msg));
+                finish({ ok: false, stage: 'complete', message: msg, error: msg, paymentId, txid });
+                return;
+              }
               if (userCallbacks.onReadyForServerCompletion) {
                 userCallbacks.onReadyForServerCompletion(paymentId, txid, data);
               }
-              resolve({ ok: true, paymentId, txid, result: data });
+              finish({ ok: true, paymentId, txid, result: data });
             } catch (err) {
+              const msg = extractErrorMessage(err, 'Could not reach server to complete payment.');
               if (userCallbacks.onError) userCallbacks.onError(err);
-              resolve({ ok: false, error: err });
+              finish({ ok: false, stage: 'complete', message: msg, error: err, paymentId, txid });
             }
           },
           onCancel: (paymentId) => {
             if (userCallbacks.onCancel) userCallbacks.onCancel(paymentId);
-            resolve({ ok: false, cancelled: true, paymentId });
+            finish({ ok: false, cancelled: true, message: 'Payment cancelled.', paymentId });
           },
           onError: (error, payment) => {
+            const msg = extractErrorMessage(error, 'Payment failed. Please try again.');
             if (userCallbacks.onError) userCallbacks.onError(error, payment);
-            resolve({ ok: false, error, payment });
+            finish({ ok: false, stage: 'sdk', message: msg, error, payment });
           },
         });
       } catch (err) {
-        resolve({ ok: false, error: err });
+        const msg = extractErrorMessage(err, 'Could not start Pi payment.');
+        finish({ ok: false, stage: 'sdk', message: msg, error: err });
       }
     });
   }
-
 
   async authenticate() {
     if (this.loading) {
@@ -281,7 +354,7 @@ class PiAuthService {
 
     try {
       const authResult = await pi.authenticate(
-        ['username', 'payments'],
+        [...PI_SCOPES],
         (payment) => this.handleIncompletePayment(payment)
       );
 
@@ -298,13 +371,18 @@ class PiAuthService {
         username,
       };
       this.user = nextUser;
+      this.sessionAuthenticated = true;
       this._saveStoredUser(nextUser);
       this.lastError = '';
       this.loading = false;
       this._notify();
       return { ok: true, user: { ...nextUser } };
-    } catch {
-      this.lastError = 'Sign-in cancelled or unavailable. You can play as a guest.';
+    } catch (err) {
+      const detail = extractErrorMessage(err, '');
+      this.lastError = detail
+        ? `Pi sign-in failed: ${detail}`
+        : 'Sign-in cancelled or unavailable. You can play as a guest.';
+      this.sessionAuthenticated = false;
       this.loading = false;
       this._notify();
       return { ok: false, reason: 'auth_failed', message: this.lastError };
@@ -313,6 +391,8 @@ class PiAuthService {
 
   signOut() {
     this.user = null;
+    this.sessionAuthenticated = false;
+    this.autoAuthAttempted = false;
     this.lastError = '';
     this._saveStoredUser(null);
     this._notify();

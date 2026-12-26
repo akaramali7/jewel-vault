@@ -1,8 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'http';
-import { callPiApi, parseBody, sendJson, setCorsHeaders } from './_utils.js';
+import { callPiApi, isValidPiIdentifier, parseBody, sendJson, setCorsHeaders } from './_utils.js';
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
-  setCorsHeaders(res);
+  setCorsHeaders(res, req);
 
   if (req.method === 'OPTIONS') {
     res.statusCode = 200;
@@ -11,7 +11,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   }
 
   if (req.method !== 'POST') {
-    sendJson(res, 405, { error: 'Method Not Allowed', message: 'Use POST to approve payment.' });
+    sendJson(res, 405, { error: 'Method Not Allowed', message: 'Use POST to approve payment.' }, req);
     return;
   }
 
@@ -19,11 +19,12 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     const body = await parseBody(req);
     const paymentId = typeof body.paymentId === 'string' ? body.paymentId.trim() : '';
 
-    if (!paymentId) {
+    if (!isValidPiIdentifier(paymentId)) {
       sendJson(res, 400, {
+        success: false,
         error: 'Bad Request',
         message: 'Missing or invalid paymentId in request body.',
-      });
+      }, req);
       return;
     }
 
@@ -35,7 +36,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       paymentId,
       status: 'approved',
       result: piResult,
-    });
+    }, req);
   } catch (err: any) {
     const status = err.status || 500;
     sendJson(res, status, {
@@ -43,6 +44,6 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       error: 'Approval Failed',
       message: err.message || 'Failed to approve payment with Pi Network.',
       details: err.details || null,
-    });
+    }, req);
   }
 }

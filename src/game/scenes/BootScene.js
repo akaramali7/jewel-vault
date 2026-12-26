@@ -62,8 +62,12 @@ export class BootScene extends Phaser.Scene {
     piAuth.init();
 
     const startEntry = () => {
-      const target = piAuth.isAuthenticated() ? 'HomeScene' : 'WelcomeScene';
-      this.scene.start(target);
+      if (piAuth.isAuthenticated()) {
+        piAuth.autoAuthenticateIfReturning();
+        this.scene.start('HomeScene');
+        return;
+      }
+      this.scene.start('WelcomeScene');
     };
 
     if (document.fonts && document.fonts.ready) {

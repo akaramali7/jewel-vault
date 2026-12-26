@@ -11,9 +11,27 @@ export interface ExtendedResponse extends ServerResponse {
   send: (body: any) => void;
 }
 
-export function setCorsHeaders(res: ServerResponse) {
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
+export function isValidPiIdentifier(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed.length <= 256 && /^[A-Za-z0-9._:-]+$/.test(trimmed);
+}
+
+export function setCorsHeaders(res: ServerResponse, req?: IncomingMessage) {
+  const origin = req?.headers?.origin;
+  const host = (req?.headers?.['x-forwarded-host'] || req?.headers?.host || '') as string;
+  if (typeof origin === 'string' && host) {
+    try {
+      const originHost = new URL(origin).host;
+      if (originHost === host.split(',')[0].trim()) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Access-Control-Allow-Credentials', 'true');
+        res.setHeader('Vary', 'Origin');
+      }
+    } catch {
+      // Ignore malformed Origin header.
+    }
+  }
   res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
   res.setHeader(
     'Access-Control-Allow-Headers',
@@ -52,8 +70,8 @@ export async function parseBody(req: IncomingMessage): Promise<any> {
   });
 }
 
-export function sendJson(res: ServerResponse, statusCode: number, payload: any) {
-  setCorsHeaders(res);
+export function sendJson(res: ServerResponse, statusCode: number, payload: any, req?: IncomingMessage) {
+  setCorsHeaders(res, req);
   if (typeof (res as any).status === 'function' && typeof (res as any).json === 'function') {
     (res as any).status(statusCode).json(payload);
     return;

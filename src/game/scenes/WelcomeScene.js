@@ -33,6 +33,7 @@ export class WelcomeScene extends Phaser.Scene {
 
     // Safety guard: if already signed in, jump straight to HomeScene.
     if (piAuth.isAuthenticated()) {
+      piAuth.autoAuthenticateIfReturning();
       this.navigated = true;
       this.scene.start('HomeScene');
       return;
