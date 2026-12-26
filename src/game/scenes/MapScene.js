@@ -7,33 +7,61 @@ import { getNextAffordableBuilding } from '../config/villageConfig.js';
 import { openDailyChallengeModal } from '../ui/DailyChallengeModal.js';
 import { soundManager } from '../assets/SoundManager.js';
 import {
+  ensureMapSpriteTextures,
   generateMeadowMapChunks,
   getMeadowNodeCoords,
   MEADOW_LAYOUT,
 } from '../assets/MeadowMapArt.js';
 
 const WORLD_HEIGHT = MEADOW_LAYOUT.worldHeight;
+const NODE_POOL_SIZE = 24;
+const NODE_OVERSCAN_PX = 180;
+const CHUNK_OVERSCAN_PX = 120;
+const DECOR_OVERSCAN_PX = 150;
+const MAX_OVERSCROLL_PX = 148;
+const TAP_SLOP_PX = 12;
 
 /**
  * Scrollable illustrated meadow level map for all 100 levels, split into 10 chapters.
- * Original procedural art: sunlit rolling green hills, sandy dashed path, winding rivers &
- * wooden bridges, trees, bushes, daisies, faceted crystal clusters, golden nodes with stars,
- * waving crown flag on the current level, grey stone locked nodes, wooden top & bottom bars.
+ * Engineered for locked 60fps on low-end phones:
+ * - Pre-rendered cached textures for terrain, discs, signposts, flags, and BitmapFont digits
+ * - Object-pooled level nodes & visibility culling for chunks, signposts, and flags
+ * - Off-screen tweens paused automatically
+ * - Momentum scrolling with exponential inertia and soft rubber-band bounce at both ends
+ * - Clean drag-vs-tap separation so scrolling never accidentally launches a level
+ * - Opens centered on the player's current frontier level
  */
 export class MapScene extends Phaser.Scene {
   constructor() {
     super('MapScene');
     this.soundMgr = soundManager;
-    this.backdropG = null;
+    this.backdropImg = null;
     this.scrollContainer = null;
+    this.chunksLayer = null;
+    this.signsLayer = null;
+    this.haloLayer = null;
+    this.nodesLayer = null;
+    this.decorLayer = null;
     this.chunkSprites = [];
+    this.signEntries = [];
+    this.nodePool = [];
+    this.freeSlots = [];
+    this.activeNodeMap = new Map();
+    this.levelMeta = [];
+    this.currentDecor = null;
+    this.summitDecor = null;
     this.scrollY = 0;
     this.minScrollY = -(WORLD_HEIGHT - VIEWPORT.height);
     this.maxScrollY = 0;
     this.isDragging = false;
+    this.activePointerId = null;
     this.dragMoved = false;
+    this.dragStartX = 0;
+    this.dragStartY = 0;
     this.lastPointerY = 0;
+    this.dragSamples = [];
     this.velocityY = 0;
+    this.userHasScrolled = false;
     this.nodePositions = [];
     this.chapterLabelText = null;
     this.activeChapterIndex = -1;
@@ -51,11 +79,23 @@ export class MapScene extends Phaser.Scene {
     this.minScrollY = Math.min(0, -(WORLD_HEIGHT - VIEWPORT.height));
     this.maxScrollY = 0;
     this.nodePositions = [];
+    this.levelMeta = [];
     this.chunkSprites = [];
+    this.signEntries = [];
+    this.nodePool = [];
+    this.freeSlots = [];
+    this.activeNodeMap.clear();
+    this.currentDecor = null;
+    this.summitDecor = null;
     this.velocityY = 0;
     this.isDragging = false;
+    this.activePointerId = null;
     this.dragMoved = false;
+    this.dragSamples = [];
+    this.userHasScrolled = false;
     this.activeChapterIndex = -1;
+
+    ensureMapSpriteTextures(this);
 
     this._buildFixedBackdrop();
     this._buildWorldPath();
@@ -71,280 +111,321 @@ export class MapScene extends Phaser.Scene {
     this.scale.on(Phaser.Scale.Events.RESIZE, this._layout, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.scale.off(Phaser.Scale.Events.RESIZE, this._layout, this);
+      this.activeNodeMap.clear();
+      this.nodePool = [];
+      this.freeSlots = [];
+      this.dragSamples = [];
     });
   }
 
   update(_time, delta) {
-    if (!this.isDragging && Math.abs(this.velocityY) > 0.25) {
-      this._setScrollY(this.scrollY + this.velocityY * (delta / 16.66));
-      this.velocityY *= Math.pow(0.9, delta / 16.66);
-    } else if (!this.isDragging) {
+    if (this.isDragging) return;
+    const dt = Math.min(0.05, Math.max(0.001, delta / 1000));
+
+    if (this.scrollY > this.maxScrollY || this.scrollY < this.minScrollY) {
+      const bound = this.scrollY > this.maxScrollY ? this.maxScrollY : this.minScrollY;
+      const disp = this.scrollY - bound;
+      // Critically damped spring back into [minScrollY, maxScrollY]
+      const accel = -220 * disp - 28 * this.velocityY;
+      this.velocityY += accel * dt;
+      let nextY = this.scrollY + this.velocityY * dt;
+      if (Math.abs(nextY - bound) < 0.6 && Math.abs(this.velocityY) < 18) {
+        nextY = bound;
+        this.velocityY = 0;
+      }
+      this._setScrollY(nextY);
+      return;
+    }
+
+    if (Math.abs(this.velocityY) > 12) {
+      this.velocityY *= Math.exp(-3.4 * dt);
+      let nextY = this.scrollY + this.velocityY * dt;
+
+      if (nextY > this.maxScrollY) {
+        nextY = this.maxScrollY + (nextY - this.maxScrollY) * 0.36;
+        this.velocityY *= 0.38;
+      } else if (nextY < this.minScrollY) {
+        nextY = this.minScrollY + (nextY - this.minScrollY) * 0.36;
+        this.velocityY *= 0.38;
+      }
+
+      nextY = Phaser.Math.Clamp(
+        nextY,
+        this.minScrollY - MAX_OVERSCROLL_PX,
+        this.maxScrollY + MAX_OVERSCROLL_PX
+      );
+      this._setScrollY(nextY);
+    } else if (this.velocityY !== 0) {
       this.velocityY = 0;
     }
   }
 
   _buildFixedBackdrop() {
-    // Soft sky-to-meadow backdrop so edges never flash dark during overscroll or wide screens
-    this.backdropG = this.add.graphics().setDepth(0);
-    this._redrawBackdrop();
-  }
-
-  _redrawBackdrop() {
-    if (!this.backdropG) return;
-    this.backdropG.clear();
-    this.backdropG.fillGradientStyle(0x52b2f2, 0x52b2f2, 0x7ec44e, 0x7ec44e, 1);
-    this.backdropG.fillRect(0, 0, VIEWPORT.width, VIEWPORT.height);
+    this.backdropImg = this.add
+      .image(VIEWPORT.centerX, VIEWPORT.centerY, 'map_backdrop_grad')
+      .setDisplaySize(VIEWPORT.width, VIEWPORT.height)
+      .setDepth(0);
   }
 
   _buildWorldPath() {
-    this.scrollContainer = this.add.container(Math.round((VIEWPORT.width - GAME_WIDTH) / 2), 0).setDepth(2);
+    this.scrollContainer = this.add
+      .container(Math.round((VIEWPORT.width - GAME_WIDTH) / 2), 0)
+      .setDepth(2);
 
+    this.chunksLayer = this.add.container(0, 0);
+    this.signsLayer = this.add.container(0, 0);
+    this.haloLayer = this.add.container(0, 0);
+    this.nodesLayer = this.add.container(0, 0);
+    this.decorLayer = this.add.container(0, 0);
+    this.scrollContainer.add([
+      this.chunksLayer,
+      this.signsLayer,
+      this.haloLayer,
+      this.nodesLayer,
+      this.decorLayer,
+    ]);
+
+    const unlockedMax = progressStore.getUnlockedMax();
     for (let id = 1; id <= TOTAL_LEVELS; id += 1) {
-      this.nodePositions.push(getMeadowNodeCoords(id));
+      const pos = getMeadowNodeCoords(id);
+      const lv = LEVELS[id - 1];
+      const isUnlocked = progressStore.isUnlocked(id);
+      const isCurrent = id === unlockedMax;
+      const isLarge = Boolean(lv.isMilestone || isCurrent);
+      this.nodePositions.push(pos);
+      this.levelMeta.push({
+        id,
+        x: pos.x,
+        y: pos.y,
+        isUnlocked,
+        isCurrent,
+        isLarge,
+        rx: isLarge ? 41 : 37,
+        ry: isLarge ? 28 : 25,
+        stars: progressStore.getStars(id),
+      });
     }
 
-    // 1. Mount pre-rendered chunked meadow terrain (culled cleanly in _setScrollY)
+    // 1. Mount pre-rendered chunked meadow terrain (culled in _setScrollY)
     const chunks = generateMeadowMapChunks(this);
     chunks.forEach(({ key, y, height }) => {
       const img = this.add.image(GAME_WIDTH / 2, y + height / 2, key);
       img.setData('topY', y);
       img.setData('botY', y + height);
-      this.scrollContainer.add(img);
+      this.chunksLayer.add(img);
       this.chunkSprites.push(img);
     });
 
-    // 2. Subtle wooden chapter signpost plaques along the winding path (chapters 2..10)
+    // 2. Cached chapter signpost plaques (chapters 2..10, culled in _setScrollY)
     CHAPTER_INFO.forEach((chapter) => {
       if (chapter.start === 1) return;
       const node = this.nodePositions[chapter.start - 1];
       const signY = node.y + 62;
       const signX = Phaser.Math.Clamp(node.x, 200, GAME_WIDTH - 200);
 
-      const sign = this.add.container(signX, signY);
-      const bg = this.add.graphics();
-      bg.fillStyle(0x3b210d, 0.34);
-      bg.fillRoundedRect(-146, -13, 292, 30, 10);
-      bg.fillStyle(0x9b6232, 1);
-      bg.fillRoundedRect(-146, -16, 292, 28, 10);
-      bg.lineStyle(2.5, 0x572e11, 1);
-      bg.strokeRoundedRect(-146, -16, 292, 28, 10);
-      bg.fillStyle(0xffdfad, 0.25);
-      bg.fillRoundedRect(-140, -14, 280, 9, 5);
-      sign.add(bg);
-
-      const txt = this.add
-        .text(0, -2, `Ch. ${Math.floor((chapter.start - 1) / 10) + 1}: ${chapter.title}`, {
-          fontFamily: FONTS.ui,
-          fontSize: '14px',
-          fontStyle: '800',
-          color: '#fff8e7',
-          stroke: '#4a260b',
-          strokeThickness: 3,
-        })
-        .setOrigin(0.5);
-      sign.add(txt);
-      this.scrollContainer.add(sign);
+      const sign = this.add.container(signX, signY).setVisible(false);
+      sign.add(this.add.image(0, 0, 'map_sign_plaque'));
+      sign.add(
+        this.add
+          .text(0, -2, `Ch. ${Math.floor((chapter.start - 1) / 10) + 1}: ${chapter.title}`, {
+            fontFamily: FONTS.ui,
+            fontSize: '14px',
+            fontStyle: '800',
+            color: '#fff8e7',
+            stroke: '#4a260b',
+            strokeThickness: 3,
+          })
+          .setOrigin(0.5)
+      );
+      this.signsLayer.add(sign);
+      this.signEntries.push({
+        container: sign,
+        topY: signY - 28,
+        botY: signY + 28,
+      });
     });
 
-    // 3. Summit red-gold pennant flag gleaming at the finish pedestal above Level 100
+    // 3. Allocate fixed object pool for visible level nodes
+    this._initNodePool();
+
+    // 4. Current level halo + waving crown flag (culled & tweens paused off-screen)
+    const curMeta = this.levelMeta[Math.max(0, Math.min(unlockedMax - 1, TOTAL_LEVELS - 1))];
+    if (curMeta) {
+      this._buildCurrentLevelDecor(curMeta);
+    }
+
+    // 5. Summit pennant flag above Level 100 (culled & tween paused off-screen)
     const topPos = this.nodePositions[TOTAL_LEVELS - 1];
-    this._addSummitFlag(topPos.x + 8, topPos.y - 68);
+    this._buildSummitFlagDecor(topPos.x + 8, topPos.y - 68);
+  }
 
-    // 4. All 100 cel-shaded 3D level discs (golden completed, flagged current, grey locked stone)
-    const unlockedMax = progressStore.getUnlockedMax();
+  _initNodePool() {
+    for (let i = 0; i < NODE_POOL_SIZE; i += 1) {
+      const container = this.add.container(0, 0).setVisible(false);
 
-    for (let id = 1; id <= TOTAL_LEVELS; id += 1) {
-      const pos = this.nodePositions[id - 1];
-      const lv = LEVELS[id - 1];
-      const isUnlocked = progressStore.isUnlocked(id);
-      const isCurrent = id === unlockedMax;
-      const stars = progressStore.getStars(id);
+      const disc = this.add.image(0, 6, 'map_disc_gold_std');
+      container.add(disc);
 
-      const node = this.add.container(pos.x, pos.y);
-      const rx = lv.isMilestone || isCurrent ? 41 : 37;
-      const ry = lv.isMilestone || isCurrent ? 28 : 25;
+      const numText = this.add.bitmapText(0, -2, 'map_num_gold', '1', 25).setOrigin(0.5);
+      container.add(numText);
 
-      // Soft pulsing golden aura behind the current unlocked level
-      if (isCurrent) {
-        const halo = this.add
-          .image(0, 2, ASSET_KEYS.glow)
-          .setDisplaySize(rx * 3.1, rx * 2.5)
-          .setTint(0xfff08a)
-          .setAlpha(0.7)
-          .setBlendMode('ADD');
-        node.add(halo);
-        this.tweens.add({
-          targets: halo,
-          scale: { from: 0.92, to: 1.15 },
-          alpha: { from: 0.52, to: 0.85 },
-          duration: 900,
-          yoyo: true,
-          repeat: -1,
-          ease: 'Sine.easeInOut',
-        });
+      const stars = [];
+      for (let s = 0; s < 3; s += 1) {
+        const sx = (s - 1) * 23;
+        const sy = s === 1 ? 29 : 23;
+        const st = this.add.image(sx, sy, ASSET_KEYS.star).setDisplaySize(24, 24).setVisible(false);
+        container.add(st);
+        stars.push(st);
       }
 
-      const disc = this.add.graphics();
-      // Ground shadow on sandy path
-      disc.fillStyle(0x785b33, 0.36);
-      disc.fillEllipse(0, 14, rx * 2.08, ry * 2.0);
+      const lockImg = this.add.image(0, 24, ASSET_KEYS.padlock).setDisplaySize(28, 28).setVisible(false);
+      container.add(lockImg);
 
-      if (isUnlocked) {
-        // Golden coin disc (completed or current unlocked)
-        // Outer dark outline
-        disc.fillStyle(0x6b3e0d, 1);
-        disc.fillEllipse(0, 8, rx * 2 + 6, ry * 2 + 6);
-        disc.fillEllipse(0, 0, rx * 2 + 6, ry * 2 + 6);
-        // Side bevel cylinder wall
-        disc.fillStyle(0xc87f16, 1);
-        disc.fillEllipse(0, 8, rx * 2, ry * 2);
-        disc.fillRect(-rx, 0, rx * 2, 8);
-        // Top warm gold disc
-        disc.fillStyle(0xf8b928, 1);
-        disc.fillEllipse(0, 0, rx * 2, ry * 2);
-        // Inner recessed bright gold face
-        disc.fillStyle(0xffdc5e, 1);
-        disc.fillEllipse(0, -1, rx * 1.72, ry * 1.66);
-        // Crisp glossy crescent highlight
-        disc.fillStyle(0xfff6bd, 0.82);
-        disc.fillEllipse(-rx * 0.25, -ry * 0.42, rx * 0.86, ry * 0.44);
-        // Inner warm bevel ring
-        disc.lineStyle(2.2, 0xc87e12, 0.65);
-        disc.strokeEllipse(0, -1, rx * 1.72, ry * 1.66);
-      } else {
-        // Grey carved locked stone disc
-        disc.fillStyle(0x3f4348, 1);
-        disc.fillEllipse(0, 8, rx * 2 + 6, ry * 2 + 6);
-        disc.fillEllipse(0, 0, rx * 2 + 6, ry * 2 + 6);
-        // Stone side bevel
-        disc.fillStyle(0x7c8187, 1);
-        disc.fillEllipse(0, 8, rx * 2, ry * 2);
-        disc.fillRect(-rx, 0, rx * 2, 8);
-        // Stone top face
-        disc.fillStyle(0xb6bcc2, 1);
-        disc.fillEllipse(0, 0, rx * 2, ry * 2);
-        // Subtle light top rim & stone crack lines
-        disc.fillStyle(0xd2d7dc, 0.65);
-        disc.fillEllipse(-rx * 0.22, -ry * 0.36, rx * 0.9, ry * 0.45);
-        disc.lineStyle(1.8, 0x626870, 0.55);
-        disc.lineBetween(-rx * 0.72, -3, -rx * 0.46, 3);
-        disc.lineBetween(rx * 0.42, -ry * 0.5, rx * 0.68, -2);
-      }
-      node.add(disc);
-
-      // Bold crisp level number
-      const numColor = isUnlocked ? '#fffdf5' : '#f1f4f7';
-      const numStroke = isUnlocked ? '#7a4508' : '#3d4247';
-      const num = this.add
-        .text(0, isUnlocked ? -2 : -3, String(id), {
-          fontFamily: FONTS.ui,
-          fontSize: lv.isMilestone || isCurrent ? '29px' : '25px',
-          fontStyle: '800',
-          color: numColor,
-          stroke: numStroke,
-          strokeThickness: 6,
-        })
-        .setOrigin(0.5);
-      node.add(num);
-
-      // Earned 1-3 star trio nestled along the bottom curve of completed levels
-      if (isUnlocked && stars > 0) {
-        for (let s = 0; s < 3; s += 1) {
-          const sx = (s - 1) * 23;
-          const sy = s === 1 ? 29 : 23;
-          const st = this.add.image(sx, sy, ASSET_KEYS.star).setDisplaySize(24, 24);
-          if (s >= stars) st.setTint(0x5a3e28).setAlpha(0.82);
-          node.add(st);
-        }
-      }
-
-      // Waving golden crown flag planted on top of the player's current unlocked frontier level
-      if (isCurrent) {
-        this._attachCurrentFlag(node, rx * 0.28, -ry * 0.35);
-      }
-
-      // Padlock badge clinging to the bottom edge of locked stone nodes
-      if (!isUnlocked) {
-        const lockImg = this.add.image(0, ry - 1, ASSET_KEYS.padlock).setDisplaySize(28, 28);
-        node.add(lockImg);
-      }
-
-      // Generous touch target (easy thumb tap on mobile)
       const hit = this.add
-        .ellipse(0, 4, rx * 2.3, ry * 2.6, 0x000000, 0.001)
-        .setInteractive({ useHandCursor: isUnlocked });
-      hit.on('pointerup', () => {
-        if (this.dragMoved) return;
-        if (!isUnlocked) {
-          this.soundMgr.unlock();
-          this.soundMgr.playInvalid();
-          this.tweens.add({ targets: node, x: pos.x + 6, duration: 45, yoyo: true, repeat: 2 });
-          return;
-        }
-        this.soundMgr.unlock();
-        this.soundMgr.playSelect();
-        this.tweens.add({
-          targets: node,
-          scale: 0.9,
-          duration: 70,
-          yoyo: true,
-          onComplete: () => {
-            this.scene.start('GameScene', { levelIndex: id - 1 });
-          },
-        });
-      });
-      node.add(hit);
+        .ellipse(0, 4, 88, 68, 0x000000, 0.001)
+        .setInteractive({ useHandCursor: true });
 
-      this.scrollContainer.add(node);
+      const slot = {
+        container,
+        disc,
+        numText,
+        stars,
+        lockImg,
+        hit,
+        levelId: -1,
+        pressedLevel: -1,
+      };
+
+      hit.on('pointerdown', () => {
+        slot.pressedLevel = slot.levelId;
+      });
+
+      hit.on('pointerout', () => {
+        slot.pressedLevel = -1;
+      });
+
+      hit.on('pointerup', (pointer) => {
+        const pressed = slot.pressedLevel;
+        slot.pressedLevel = -1;
+        if (this.dragMoved || slot.levelId < 1 || pressed !== slot.levelId) return;
+        if (pointer.y < this._scrollTopInset() || pointer.y > this._scrollBottomInset()) return;
+        this._handleNodeTap(slot);
+      });
+
+      container.add(hit);
+      this.nodesLayer.add(container);
+      this.nodePool.push(slot);
+      this.freeSlots.push(slot);
     }
   }
 
-  /** Animated waving golden crown flag anchored on the current unlocked level disc. */
-  _attachCurrentFlag(node, x, y) {
-    const flag = this.add.container(x, y);
-    const pole = this.add.graphics();
-    pole.fillStyle(0x525860, 1);
-    pole.fillRect(-3, -64, 6, 66);
-    pole.fillStyle(0xbac2cc, 1);
-    pole.fillRect(-1.5, -62, 2.5, 62);
-    // Gold knob atop pole
-    pole.fillStyle(0x6b3e0d, 1);
-    pole.fillCircle(0, -67, 7);
-    pole.fillStyle(0xffd54f, 1);
-    pole.fillCircle(0, -67, 4.8);
+  _configureNodeSlot(slot, meta) {
+    slot.levelId = meta.id;
+    slot.container.setPosition(meta.x, meta.y);
+    slot.container.setScale(1);
+    this.tweens.killTweensOf(slot.container);
+
+    const discKey = meta.isUnlocked
+      ? meta.isLarge
+        ? 'map_disc_gold_lg'
+        : 'map_disc_gold_std'
+      : meta.isLarge
+      ? 'map_disc_stone_lg'
+      : 'map_disc_stone_std';
+    slot.disc.setTexture(discKey);
+
+    slot.numText.setFont(meta.isUnlocked ? 'map_num_gold' : 'map_num_stone');
+    slot.numText.setFontSize(meta.isLarge ? 29 : 25);
+    slot.numText.setText(String(meta.id));
+    slot.numText.setPosition(0, meta.isUnlocked ? -2 : -3);
+
+    const showStars = meta.isUnlocked && meta.stars > 0;
+    for (let s = 0; s < 3; s += 1) {
+      const st = slot.stars[s];
+      if (showStars) {
+        st.setVisible(true);
+        if (s >= meta.stars) st.setTint(0x5a3e28).setAlpha(0.82);
+        else st.clearTint().setAlpha(1);
+      } else {
+        st.setVisible(false);
+      }
+    }
+
+    if (!meta.isUnlocked) {
+      slot.lockImg.setPosition(0, meta.ry - 1).setVisible(true);
+    } else {
+      slot.lockImg.setVisible(false);
+    }
+
+    if (slot.hit.input) {
+      slot.hit.input.cursor = meta.isUnlocked ? 'pointer' : 'default';
+    }
+  }
+
+  _handleNodeTap(slot) {
+    const id = slot.levelId;
+    const meta = this.levelMeta[id - 1];
+    if (!meta) return;
+
+    if (!meta.isUnlocked) {
+      this.soundMgr.unlock();
+      this.soundMgr.playInvalid();
+      this.tweens.killTweensOf(slot.container);
+      slot.container.x = meta.x;
+      this.tweens.add({ targets: slot.container, x: meta.x + 6, duration: 45, yoyo: true, repeat: 2 });
+      return;
+    }
+
+    this.soundMgr.unlock();
+    this.soundMgr.playSelect();
+    this.tweens.killTweensOf(slot.container);
+    this.tweens.add({
+      targets: slot.container,
+      scale: 0.9,
+      duration: 70,
+      yoyo: true,
+      onComplete: () => {
+        this.scene.start('GameScene', { levelIndex: id - 1 });
+      },
+    });
+  }
+
+  _buildCurrentLevelDecor(meta) {
+    const halo = this.add
+      .image(meta.x, meta.y + 2, ASSET_KEYS.glow)
+      .setDisplaySize(meta.rx * 3.1, meta.rx * 2.5)
+      .setTint(0xfff08a)
+      .setAlpha(0.7)
+      .setBlendMode('ADD')
+      .setVisible(false);
+    this.haloLayer.add(halo);
+
+    const haloTween = this.tweens.add({
+      targets: halo,
+      scale: { from: 0.92, to: 1.15 },
+      alpha: { from: 0.52, to: 0.85 },
+      duration: 900,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+      paused: true,
+    });
+
+    const root = this.add.container(meta.x, meta.y).setVisible(false);
+    this.decorLayer.add(root);
+
+    const flag = this.add.container(meta.rx * 0.28, -meta.ry * 0.35);
+    const pole = this.add.image(0, -34, 'map_flag_pole');
     flag.add(pole);
 
     const pennant = this.add.container(2, -52);
-    const banner = this.add.graphics();
-    banner.fillStyle(0x6b3e0d, 1);
-    banner.fillPoints(
-      [
-        { x: 0, y: -14 },
-        { x: 46, y: -4 },
-        { x: 35, y: 4 },
-        { x: 44, y: 14 },
-        { x: 0, y: 16 },
-      ],
-      true
-    );
-    banner.fillStyle(0xffd545, 1);
-    banner.fillPoints(
-      [
-        { x: 2, y: -11 },
-        { x: 42, y: -3 },
-        { x: 31, y: 4 },
-        { x: 39, y: 11 },
-        { x: 2, y: 13 },
-      ],
-      true
-    );
+    const banner = this.add.image(23, 0, 'map_flag_banner');
     pennant.add(banner);
-
     const miniCrown = this.add.image(17, 1, ASSET_KEYS.crown).setDisplaySize(20, 20);
     pennant.add(miniCrown);
     flag.add(pennant);
 
-    this.tweens.add({
+    const pennantTween = this.tweens.add({
       targets: pennant,
       scaleX: { from: 0.94, to: 1.06 },
       angle: { from: -3, to: 4 },
@@ -352,16 +433,17 @@ export class MapScene extends Phaser.Scene {
       yoyo: true,
       repeat: -1,
       ease: 'Sine.easeInOut',
+      paused: true,
     });
 
-    // Twinkling sparkles beside the current level
     const sp = this.add
       .image(-30, -24, ASSET_KEYS.sparkle)
       .setDisplaySize(24, 24)
       .setAlpha(0)
       .setBlendMode('ADD');
     flag.add(sp);
-    this.tweens.add({
+
+    const sparkleTween = this.tweens.add({
       targets: sp,
       alpha: { from: 0, to: 0.95 },
       scale: { from: 0.5, to: 1.1 },
@@ -369,54 +451,52 @@ export class MapScene extends Phaser.Scene {
       yoyo: true,
       repeat: -1,
       repeatDelay: 900,
+      paused: true,
     });
 
-    node.add(flag);
+    root.add(flag);
+
+    this.currentDecor = {
+      containers: [halo, root],
+      topY: meta.y - 110,
+      botY: meta.y + 60,
+      tweens: [haloTween, pennantTween, sparkleTween],
+      visible: false,
+    };
   }
 
-  /** Golden finish-line pedestal with waving red-orange pennant above Level 100. */
-  _addSummitFlag(x, y) {
-    const summit = this.add.container(x, y);
-    const base = this.add.graphics();
-    base.fillStyle(0x6b3e0d, 1);
-    base.fillEllipse(0, 12, 54, 22);
-    base.fillStyle(0xf5ba2c, 1);
-    base.fillEllipse(0, 6, 48, 18);
-    base.fillStyle(0xffe16c, 1);
-    base.fillEllipse(0, 2, 34, 12);
-    // Pole
-    base.fillStyle(0x5b6169, 1);
-    base.fillRect(-3.5, -72, 7, 74);
-    base.fillStyle(0xc5cbd2, 1);
-    base.fillRect(-1.5, -70, 2.5, 70);
-    base.fillStyle(0xffd54f, 1);
-    base.fillCircle(0, -75, 6);
-    summit.add(base);
+  _buildSummitFlagDecor(x, y) {
+    const summit = this.add.container(x, y).setVisible(false);
+    this.decorLayer.add(summit);
 
-    const cloth = this.add.graphics();
-    cloth.fillStyle(0x6b1814, 1);
-    cloth.fillTriangle(3, -68, 52, -55, 3, -38);
-    cloth.fillStyle(0xf24b3a, 1);
-    cloth.fillTriangle(5, -65, 47, -54, 5, -42);
-    cloth.fillStyle(0xffbe3b, 1);
-    cloth.fillTriangle(5, -56, 36, -53, 5, -48);
+    summit.add(this.add.image(0, -30, 'map_summit_base'));
+
+    const cloth = this.add.image(28, -53, 'map_summit_cloth');
     summit.add(cloth);
-    this.tweens.add({
+
+    const clothTween = this.tweens.add({
       targets: cloth,
       scaleX: { from: 0.92, to: 1.07 },
       duration: 740,
       yoyo: true,
       repeat: -1,
       ease: 'Sine.easeInOut',
+      paused: true,
     });
 
-    this.scrollContainer.add(summit);
+    this.summitDecor = {
+      containers: [summit],
+      topY: y - 95,
+      botY: y + 30,
+      tweens: [clothTween],
+      visible: false,
+    };
   }
 
   _buildTopBar() {
     const row1Y = VIEWPORT.safeTop + 56;
     const row2Y = VIEWPORT.safeTop + 114;
-    // 1. Left: rounded carved wooden Back button returning to HomeScene
+
     const backBtn = this.add.container(VIEWPORT.hudLeft + 58, row1Y).setDepth(22);
     this.backBtn = backBtn;
     const bBg = this.add.graphics();
@@ -447,7 +527,6 @@ export class MapScene extends Phaser.Scene {
     });
     backBtn.add(bHit);
 
-    // 2. Center: nailed carved wooden "LEVELS" sign plaque
     const titleSign = this.add.container(VIEWPORT.centerX, row1Y).setDepth(21);
     this.titleSign = titleSign;
     const sw = 264;
@@ -459,13 +538,10 @@ export class MapScene extends Phaser.Scene {
     sg.fillRoundedRect(-sw / 2, -sh / 2, sw, sh, 16);
     sg.fillGradientStyle(0xc57f3d, 0xc57f3d, 0x915422, 0x915422, 1);
     sg.fillRoundedRect(-sw / 2 + 4, -sh / 2 + 4, sw - 8, sh - 8, 13);
-    // Subtle wood plank seam line
     sg.lineStyle(2, 0x6e3b14, 0.35);
     sg.lineBetween(-sw / 2 + 12, 10, sw / 2 - 12, 10);
-    // Highlight rim
     sg.fillStyle(0xffe5b8, 0.24);
     sg.fillRoundedRect(-sw / 2 + 14, -sh / 2 + 7, sw - 28, 14, 7);
-    // Two side brass rivets
     [-sw / 2 + 22, sw / 2 - 22].forEach((rx) => {
       sg.fillStyle(0x522a0d, 1);
       sg.fillCircle(rx, 0, 5.5);
@@ -474,19 +550,19 @@ export class MapScene extends Phaser.Scene {
     });
     titleSign.add(sg);
 
-    const titleText = this.add
-      .text(0, -1, 'LEVELS', {
-        fontFamily: FONTS.ui,
-        fontSize: '36px',
-        fontStyle: '800',
-        color: '#fff8e7',
-        stroke: '#522a0d',
-        strokeThickness: 6,
-      })
-      .setOrigin(0.5);
-    titleSign.add(titleText);
+    titleSign.add(
+      this.add
+        .text(0, -1, 'LEVELS', {
+          fontFamily: FONTS.ui,
+          fontSize: '36px',
+          fontStyle: '800',
+          color: '#fff8e7',
+          stroke: '#522a0d',
+          strokeThickness: 6,
+        })
+        .setOrigin(0.5)
+    );
 
-    // 3. Right: star icon + translucent pill showing total earned stars / 300
     const starPill = this.add.container(VIEWPORT.hudRight - 92, row1Y).setDepth(21);
     this.starPill = starPill;
     const pg = this.add.graphics();
@@ -495,23 +571,20 @@ export class MapScene extends Phaser.Scene {
     pg.lineStyle(2.5, 0xfff2cc, 0.55);
     pg.strokeRoundedRect(-58, -20, 128, 40, 20);
     starPill.add(pg);
+    starPill.add(this.add.image(-50, 0, ASSET_KEYS.star).setDisplaySize(44, 44));
+    starPill.add(
+      this.add
+        .text(14, 0, `${progressStore.getTotalStars()}/${TOTAL_LEVELS * 3}`, {
+          fontFamily: FONTS.ui,
+          fontSize: '21px',
+          fontStyle: '800',
+          color: '#ffffff',
+          stroke: '#1f4e73',
+          strokeThickness: 4,
+        })
+        .setOrigin(0.5)
+    );
 
-    const starIcon = this.add.image(-50, 0, ASSET_KEYS.star).setDisplaySize(44, 44);
-    starPill.add(starIcon);
-
-    const starReadout = this.add
-      .text(14, 0, `${progressStore.getTotalStars()}/${TOTAL_LEVELS * 3}`, {
-        fontFamily: FONTS.ui,
-        fontSize: '21px',
-        fontStyle: '800',
-        color: '#ffffff',
-        stroke: '#1f4e73',
-        strokeThickness: 4,
-      })
-      .setOrigin(0.5);
-    starPill.add(starReadout);
-
-    // Subtle compact Music & Sound toggles tucked neatly beneath the star pill
     this.musicBtn = this._createMiniAudioButton(VIEWPORT.hudRight - 102, row2Y, () => {
       this.soundMgr.toggleMusic();
       this._refreshAudioIcons();
@@ -522,7 +595,6 @@ export class MapScene extends Phaser.Scene {
     });
     this._refreshAudioIcons();
 
-    // Quick-access Jewel Village & Daily Challenge badges cleanly tucked top-left under Back
     const villageState = progressStore.getVillageState();
     const availStars = progressStore.getAvailableVillageStars();
     const canBuild =
@@ -651,7 +723,6 @@ export class MapScene extends Phaser.Scene {
       .setOrigin(0.5);
     banner.add(this.chapterLabelText);
 
-    // Glossy green square Play button on right of the banner
     const playBox = this.add.container(bw / 2 - 44, -1);
     const pb = this.add.graphics();
     pb.fillStyle(0x0b4c24, 1);
@@ -675,29 +746,33 @@ export class MapScene extends Phaser.Scene {
     const hit = this.add
       .rectangle(0, 0, bw, bh, 0x000000, 0.001)
       .setInteractive({ useHandCursor: true });
-    hit.on('pointerdown', () => this.tweens.add({ targets: banner, scale: 0.96, duration: 75 }));
+    let bannerPressed = false;
+    hit.on('pointerdown', () => {
+      bannerPressed = true;
+      this.tweens.add({ targets: banner, scale: 0.96, duration: 75 });
+    });
     hit.on('pointerup', () => {
+      if (!bannerPressed) return;
+      bannerPressed = false;
       this.soundMgr.unlock();
       this.soundMgr.playSelect();
       this.scene.start('GameScene', { levelIndex: currentLv - 1 });
     });
-    hit.on('pointerout', () => this.tweens.add({ targets: banner, scale: 1, duration: 85 }));
+    hit.on('pointerout', () => {
+      bannerPressed = false;
+      this.tweens.add({ targets: banner, scale: 1, duration: 85 });
+    });
     banner.add(hit);
   }
 
   _updateActiveChapterBanner() {
     if (!this.chapterLabelText || this.nodePositions.length === 0) return;
-    // Find which level is closest to center of the screen
-    const midWorldY = -this.scrollY + VIEWPORT.height * 0.55;
-    let closestId = 1;
-    let bestDist = Infinity;
-    for (let i = 0; i < this.nodePositions.length; i += 1) {
-      const d = Math.abs(this.nodePositions[i].y - midWorldY);
-      if (d < bestDist) {
-        bestDist = d;
-        closestId = i + 1;
-      }
-    }
+    // O(1) lookup since nodes are uniformly spaced vertically
+    const midWorldY = -this.scrollY + (this._scrollTopInset() + this._scrollBottomInset()) * 0.52;
+    const rawIdx = Math.round(
+      (MEADOW_LAYOUT.worldHeight - MEADOW_LAYOUT.bottomPad - midWorldY) / MEADOW_LAYOUT.nodeSpacingY
+    );
+    const closestId = Phaser.Math.Clamp(rawIdx + 1, 1, TOTAL_LEVELS);
     const chIdx = Math.floor((closestId - 1) / 10);
     if (chIdx !== this.activeChapterIndex && CHAPTER_INFO[chIdx]) {
       this.activeChapterIndex = chIdx;
@@ -776,38 +851,116 @@ export class MapScene extends Phaser.Scene {
     }
   }
 
+  _scrollTopInset() {
+    return VIEWPORT.safeTop + 144;
+  }
+
+  _scrollBottomInset() {
+    return VIEWPORT.height - VIEWPORT.safeBottom - 100;
+  }
+
   _bindScrolling() {
     this.input.on('pointerdown', (pointer) => {
       this.soundMgr.unlock();
-      if (pointer.y < VIEWPORT.safeTop + 146 || pointer.y > VIEWPORT.height - VIEWPORT.safeBottom - 102) return;
+      if (pointer.y < this._scrollTopInset() || pointer.y > this._scrollBottomInset()) return;
+
+      const wasMoving =
+        Math.abs(this.velocityY) > 70 ||
+        this.scrollY < this.minScrollY - 1.5 ||
+        this.scrollY > this.maxScrollY + 1.5;
+
       this.isDragging = true;
-      this.dragMoved = false;
+      this.activePointerId = pointer.id;
+      this.userHasScrolled = true;
+      this.dragStartX = pointer.x;
+      this.dragStartY = pointer.y;
       this.lastPointerY = pointer.y;
+      this.dragMoved = wasMoving;
       this.velocityY = 0;
+      this.dragSamples = [{ y: pointer.y, t: performance.now() }];
     });
 
     this.input.on('pointermove', (pointer) => {
-      if (!this.isDragging || !pointer.isDown) return;
-      const dy = pointer.y - this.lastPointerY;
-      if (Math.abs(dy) > 3) this.dragMoved = true;
+      if (!this.isDragging || pointer.id !== this.activePointerId || !pointer.isDown) return;
+
+      if (!this.dragMoved) {
+        const dist = Math.hypot(pointer.x - this.dragStartX, pointer.y - this.dragStartY);
+        if (dist > TAP_SLOP_PX) this.dragMoved = true;
+      }
+
+      const rawDy = pointer.y - this.lastPointerY;
       this.lastPointerY = pointer.y;
-      this._setScrollY(this.scrollY + dy);
-      this.velocityY = dy;
+
+      let nextY = this.scrollY + rawDy;
+      if (this.scrollY > this.maxScrollY && rawDy > 0) {
+        const over = this.scrollY - this.maxScrollY;
+        const damp = Math.max(0.12, 0.42 * (1 - Math.min(1, over / MAX_OVERSCROLL_PX)));
+        nextY = this.scrollY + rawDy * damp;
+      } else if (this.scrollY < this.minScrollY && rawDy < 0) {
+        const over = this.minScrollY - this.scrollY;
+        const damp = Math.max(0.12, 0.42 * (1 - Math.min(1, over / MAX_OVERSCROLL_PX)));
+        nextY = this.scrollY + rawDy * damp;
+      }
+
+      nextY = Phaser.Math.Clamp(
+        nextY,
+        this.minScrollY - MAX_OVERSCROLL_PX,
+        this.maxScrollY + MAX_OVERSCROLL_PX
+      );
+      this._setScrollY(nextY);
+
+      const now = performance.now();
+      this.dragSamples.push({ y: pointer.y, t: now });
+      while (this.dragSamples.length > 2 && now - this.dragSamples[0].t > 110) {
+        this.dragSamples.shift();
+      }
     });
 
-    this.input.on('pointerup', () => {
+    const endDrag = (pointer) => {
+      if (!this.isDragging || (pointer && pointer.id !== this.activePointerId)) return;
       this.isDragging = false;
+      this.activePointerId = null;
+
+      const now = performance.now();
+      const samples = this.dragSamples;
+      let vel = 0;
+      if (samples.length >= 2) {
+        const newest = samples[samples.length - 1];
+        if (now - newest.t < 80) {
+          const oldest = samples[0];
+          const dtSec = (newest.t - oldest.t) / 1000;
+          if (dtSec > 0.008) {
+            vel = Phaser.Math.Clamp((newest.y - oldest.y) / dtSec, -3400, 3400);
+          }
+        }
+      }
+      this.dragSamples = [];
+
+      if (this.scrollY > this.maxScrollY && vel > 0) vel *= 0.25;
+      else if (this.scrollY < this.minScrollY && vel < 0) vel *= 0.25;
+
+      this.velocityY = vel;
+    };
+
+    this.input.on('pointerup', endDrag);
+    this.input.on('pointerupoutside', endDrag);
+    this.input.on('gameout', () => {
+      if (this.isDragging) endDrag(null);
     });
 
     this.input.on('wheel', (_pointer, _gameObjects, _dx, dy) => {
-      this._setScrollY(this.scrollY - dy * 0.85);
-      this.velocityY = 0;
+      this.userHasScrolled = true;
+      this.velocityY = Phaser.Math.Clamp(this.velocityY - dy * 4.2, -2400, 2400);
     });
   }
 
   _layout() {
     this.minScrollY = Math.min(0, -(WORLD_HEIGHT - VIEWPORT.height));
-    this._redrawBackdrop();
+
+    if (this.backdropImg) {
+      this.backdropImg.setPosition(VIEWPORT.centerX, VIEWPORT.centerY);
+      this.backdropImg.setDisplaySize(VIEWPORT.width, VIEWPORT.height);
+    }
 
     const row1Y = VIEWPORT.safeTop + 56;
     const row2Y = VIEWPORT.safeTop + 114;
@@ -821,31 +974,124 @@ export class MapScene extends Phaser.Scene {
     if (this.muteBtn) this.muteBtn.setPosition(VIEWPORT.hudRight - 48, row2Y);
     if (this.villageBadge) this.villageBadge.setPosition(VIEWPORT.hudLeft + 92, row2Y);
     if (this.dailyBadge) this.dailyBadge.setPosition(VIEWPORT.hudLeft + 230, row2Y);
-    if (this.bottomBanner) this.bottomBanner.setPosition(VIEWPORT.centerX, VIEWPORT.height - VIEWPORT.safeBottom - 56);
+    if (this.bottomBanner) {
+      this.bottomBanner.setPosition(VIEWPORT.centerX, VIEWPORT.height - VIEWPORT.safeBottom - 56);
+    }
 
-    this._setScrollY(this.scrollY);
+    if (!this.userHasScrolled && this.nodePositions.length > 0) {
+      this._centerOnLevel(progressStore.getUnlockedMax());
+    } else {
+      const clamped = Phaser.Math.Clamp(this.scrollY, this.minScrollY, this.maxScrollY);
+      this._setScrollY(clamped);
+    }
   }
 
   _setScrollY(y) {
-    this.scrollY = Phaser.Math.Clamp(y, this.minScrollY, this.maxScrollY);
+    this.scrollY = Phaser.Math.Clamp(
+      y,
+      this.minScrollY - MAX_OVERSCROLL_PX,
+      this.maxScrollY + MAX_OVERSCROLL_PX
+    );
     if (this.scrollContainer) {
       this.scrollContainer.y = this.scrollY;
     }
-    const viewTop = -this.scrollY - 80;
-    const viewBot = -this.scrollY + VIEWPORT.height + 80;
+
+    const viewTop = -this.scrollY;
+    const viewBot = -this.scrollY + VIEWPORT.height;
+
+    // 1. Cull background/path/river/prop chunks
+    const chunkTop = viewTop - CHUNK_OVERSCAN_PX;
+    const chunkBot = viewBot + CHUNK_OVERSCAN_PX;
     for (let i = 0; i < this.chunkSprites.length; i += 1) {
       const sp = this.chunkSprites[i];
       const topY = sp.getData('topY');
       const botY = sp.getData('botY');
-      sp.setVisible(botY >= viewTop && topY <= viewBot);
+      sp.setVisible(botY >= chunkTop && topY <= chunkBot);
     }
+
+    // 2. Cull chapter signposts
+    const signTop = viewTop - 60;
+    const signBot = viewBot + 60;
+    for (let i = 0; i < this.signEntries.length; i += 1) {
+      const s = this.signEntries[i];
+      s.container.setVisible(s.botY >= signTop && s.topY <= signBot);
+    }
+
+    // 3. Recycle pooled level nodes to cover only visible levels
+    this._syncVisibleNodes(viewTop - NODE_OVERSCAN_PX, viewBot + NODE_OVERSCAN_PX);
+
+    // 4. Cull animated world decorations & pause off-screen tweens
+    this._syncDecorVisibility(this.currentDecor, viewTop - DECOR_OVERSCAN_PX, viewBot + DECOR_OVERSCAN_PX);
+    this._syncDecorVisibility(this.summitDecor, viewTop - DECOR_OVERSCAN_PX, viewBot + DECOR_OVERSCAN_PX);
+
     this._updateActiveChapterBanner();
+  }
+
+  _syncVisibleNodes(rangeTop, rangeBot) {
+    if (this.levelMeta.length === 0) return;
+
+    const maxId = Phaser.Math.Clamp(
+      Math.ceil((MEADOW_LAYOUT.worldHeight - MEADOW_LAYOUT.bottomPad - rangeTop) / MEADOW_LAYOUT.nodeSpacingY) + 1,
+      1,
+      TOTAL_LEVELS
+    );
+    const minId = Phaser.Math.Clamp(
+      Math.floor((MEADOW_LAYOUT.worldHeight - MEADOW_LAYOUT.bottomPad - rangeBot) / MEADOW_LAYOUT.nodeSpacingY) + 1,
+      1,
+      TOTAL_LEVELS
+    );
+
+    // Return off-screen slots to free list
+    for (const [id, slot] of this.activeNodeMap.entries()) {
+      if (id < minId || id > maxId) {
+        slot.levelId = -1;
+        slot.container.setVisible(false);
+        this.tweens.killTweensOf(slot.container);
+        this.activeNodeMap.delete(id);
+        this.freeSlots.push(slot);
+      }
+    }
+
+    // Assign slots to newly visible levels
+    for (let id = minId; id <= maxId; id += 1) {
+      if (this.activeNodeMap.has(id)) continue;
+      const slot = this.freeSlots.pop();
+      if (!slot) break;
+      this._configureNodeSlot(slot, this.levelMeta[id - 1]);
+      slot.container.setVisible(true);
+      this.activeNodeMap.set(id, slot);
+    }
+  }
+
+  _syncDecorVisibility(decor, rangeTop, rangeBot) {
+    if (!decor) return;
+    const isVis = decor.botY >= rangeTop && decor.topY <= rangeBot;
+    if (isVis === decor.visible) return;
+    decor.visible = isVis;
+    for (let i = 0; i < decor.containers.length; i += 1) {
+      decor.containers[i].setVisible(isVis);
+    }
+    for (let i = 0; i < decor.tweens.length; i += 1) {
+      const tw = decor.tweens[i];
+      if (!tw) continue;
+      if (isVis) {
+        if (tw.isPaused()) tw.resume();
+      } else if (!tw.isPaused()) {
+        tw.pause();
+      }
+    }
   }
 
   _centerOnLevel(levelId) {
     const pos = this.nodePositions[Math.max(0, Math.min(levelId - 1, TOTAL_LEVELS - 1))];
     if (!pos) return;
-    const targetScroll = VIEWPORT.height * 0.58 - pos.y;
+    const usableCenterY = (this._scrollTopInset() + this._scrollBottomInset()) * 0.52;
+    const targetScroll = Phaser.Math.Clamp(
+      usableCenterY - pos.y,
+      this.minScrollY,
+      this.maxScrollY
+    );
+    this.velocityY = 0;
     this._setScrollY(targetScroll);
   }
 }

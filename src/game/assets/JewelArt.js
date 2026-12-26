@@ -1292,7 +1292,7 @@ export function generateAllProceduralTextures(scene) {
     const drawBase = (ctx) => {
       if (sheetImg && jewel.crop) {
         const { x, y, w, h } = jewel.crop;
-        const maxDraw = 236;
+        const maxDraw = 244;
         const scale = Math.min(maxDraw / w, maxDraw / h);
         const dw = w * scale;
         const dh = h * scale;

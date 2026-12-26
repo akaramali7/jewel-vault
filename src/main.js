@@ -32,6 +32,7 @@ const config = {
   },
   render: {
     antialias: true,
+    mipmapFilter: 'LINEAR_MIPMAP_LINEAR',
     powerPreference: 'high-performance',
   },
   input: {

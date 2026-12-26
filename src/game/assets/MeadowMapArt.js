@@ -866,3 +866,350 @@ export function generateMeadowMapChunks(scene) {
 
   return chunks;
 }
+
+function drawRoundedRectPath(ctx, x, y, w, h, r) {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.lineTo(x + w - rr, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+  ctx.lineTo(x + w, y + h - rr);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+  ctx.lineTo(x + rr, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+  ctx.lineTo(x, y + rr);
+  ctx.quadraticCurveTo(x, y, x + rr, y);
+  ctx.closePath();
+}
+
+function drawEllipse(ctx, cx, cy, rx, ry) {
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+}
+
+function bakeDiscTexture(scene, key, rx, ry, unlocked) {
+  if (scene.textures.exists(key)) return;
+  const w = 112;
+  const h = 92;
+  const cx = w / 2;
+  const cy = 40;
+  const tex = scene.textures.createCanvas(key, w, h);
+  const ctx = tex.getContext();
+
+  // Ground shadow on sandy path
+  ctx.fillStyle = 'rgba(120, 91, 51, 0.36)';
+  drawEllipse(ctx, cx, cy + 14, rx * 1.04, ry);
+  ctx.fill();
+
+  if (unlocked) {
+    // Outer dark outline
+    ctx.fillStyle = '#6b3e0d';
+    drawEllipse(ctx, cx, cy + 8, rx + 3, ry + 3);
+    ctx.fill();
+    drawEllipse(ctx, cx, cy, rx + 3, ry + 3);
+    ctx.fill();
+
+    // Side bevel cylinder wall
+    ctx.fillStyle = '#c87f16';
+    drawEllipse(ctx, cx, cy + 8, rx, ry);
+    ctx.fill();
+    ctx.fillRect(cx - rx, cy, rx * 2, 8);
+
+    // Top warm gold disc
+    ctx.fillStyle = '#f8b928';
+    drawEllipse(ctx, cx, cy, rx, ry);
+    ctx.fill();
+
+    // Inner recessed bright gold face
+    ctx.fillStyle = '#ffdc5e';
+    drawEllipse(ctx, cx, cy - 1, rx * 0.86, ry * 0.83);
+    ctx.fill();
+
+    // Crisp glossy crescent highlight
+    ctx.fillStyle = 'rgba(255, 246, 189, 0.82)';
+    drawEllipse(ctx, cx - rx * 0.25, cy - ry * 0.42, rx * 0.43, ry * 0.22);
+    ctx.fill();
+
+    // Inner warm bevel ring
+    ctx.strokeStyle = 'rgba(200, 126, 18, 0.65)';
+    ctx.lineWidth = 2.2;
+    drawEllipse(ctx, cx, cy - 1, rx * 0.86, ry * 0.83);
+    ctx.stroke();
+  } else {
+    // Grey carved locked stone disc
+    ctx.fillStyle = '#3f4348';
+    drawEllipse(ctx, cx, cy + 8, rx + 3, ry + 3);
+    ctx.fill();
+    drawEllipse(ctx, cx, cy, rx + 3, ry + 3);
+    ctx.fill();
+
+    // Stone side bevel
+    ctx.fillStyle = '#7c8187';
+    drawEllipse(ctx, cx, cy + 8, rx, ry);
+    ctx.fill();
+    ctx.fillRect(cx - rx, cy, rx * 2, 8);
+
+    // Stone top face
+    ctx.fillStyle = '#b6bcc2';
+    drawEllipse(ctx, cx, cy, rx, ry);
+    ctx.fill();
+
+    // Subtle light top rim & stone crack lines
+    ctx.fillStyle = 'rgba(210, 215, 220, 0.65)';
+    drawEllipse(ctx, cx - rx * 0.22, cy - ry * 0.36, rx * 0.45, ry * 0.225);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(98, 104, 112, 0.55)';
+    ctx.lineWidth = 1.8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - rx * 0.72, cy - 3);
+    ctx.lineTo(cx - rx * 0.46, cy + 3);
+    ctx.moveTo(cx + rx * 0.42, cy - ry * 0.5);
+    ctx.lineTo(cx + rx * 0.68, cy - 2);
+    ctx.stroke();
+  }
+
+  tex.refresh();
+}
+
+function bakeDigitBitmapFont(scene, texKey, fontKey, fillColor, strokeColor) {
+  if (scene.cache.bitmapFont.exists(fontKey)) return;
+
+  const digits = '0123456789';
+  const baseSize = 34;
+  const lineHeight = 46;
+  const padX = 8;
+  const cellH = 48;
+
+  // First pass: measure tight proportional advances using Canvas2D
+  const tmpCanvas = document.createElement('canvas');
+  const tmpCtx = tmpCanvas.getContext('2d');
+  tmpCtx.font = `800 ${baseSize}px "Plus Jakarta Sans", system-ui, -apple-system, sans-serif`;
+
+  const metrics = [];
+  let totalW = 2;
+  for (let i = 0; i < digits.length; i += 1) {
+    const ch = digits[i];
+    const adv = Math.ceil(tmpCtx.measureText(ch).width);
+    const cellW = adv + padX * 2;
+    metrics.push({ ch, x: totalW, cellW, adv });
+    totalW += cellW + 2;
+  }
+
+  const tex = scene.textures.createCanvas(texKey, totalW, cellH);
+  const ctx = tex.getContext();
+  ctx.clearRect(0, 0, totalW, cellH);
+  ctx.font = `800 ${baseSize}px "Plus Jakarta Sans", system-ui, -apple-system, sans-serif`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  const centerY = cellH / 2;
+  const chars = {};
+  for (let i = 0; i < metrics.length; i += 1) {
+    const m = metrics[i];
+    const drawCx = m.x + m.cellW / 2;
+
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = strokeColor;
+    ctx.strokeText(m.ch, drawCx, centerY);
+
+    ctx.fillStyle = fillColor;
+    ctx.fillText(m.ch, drawCx, centerY);
+
+    const charCode = m.ch.charCodeAt(0);
+    const u0 = m.x / totalW;
+    const v0 = 1 - 0 / cellH;
+    const u1 = (m.x + m.cellW) / totalW;
+    const v1 = 1 - cellH / cellH;
+
+    chars[charCode] = {
+      x: m.x,
+      y: 0,
+      width: m.cellW,
+      height: cellH,
+      centerX: Math.floor(m.cellW / 2),
+      centerY: Math.floor(cellH / 2),
+      xOffset: -padX,
+      yOffset: 0,
+      xAdvance: m.adv + 1,
+      data: {},
+      kerning: {},
+      u0,
+      v0,
+      u1,
+      v1,
+    };
+
+    tex.add(m.ch, 0, m.x, 0, m.cellW, cellH);
+  }
+
+  tex.refresh();
+
+  scene.cache.bitmapFont.add(fontKey, {
+    data: {
+      retroFont: true,
+      font: fontKey,
+      size: baseSize,
+      lineHeight,
+      chars,
+    },
+    frame: null,
+    texture: texKey,
+  });
+}
+
+/**
+ * Pre-renders lightweight cached sprite textures and proportional BitmapFonts
+ * for MapScene so scrolling draws zero dynamic Graphics geometry.
+ */
+export function ensureMapSpriteTextures(scene) {
+  if (!scene.textures.exists('map_backdrop_grad')) {
+    const bgTex = scene.textures.createCanvas('map_backdrop_grad', 4, 256);
+    const bgCtx = bgTex.getContext();
+    const grad = bgCtx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, '#52b2f2');
+    grad.addColorStop(1, '#7ec44e');
+    bgCtx.fillStyle = grad;
+    bgCtx.fillRect(0, 0, 4, 256);
+    bgTex.refresh();
+  }
+
+  bakeDiscTexture(scene, 'map_disc_gold_std', 37, 25, true);
+  bakeDiscTexture(scene, 'map_disc_gold_lg', 41, 28, true);
+  bakeDiscTexture(scene, 'map_disc_stone_std', 37, 25, false);
+  bakeDiscTexture(scene, 'map_disc_stone_lg', 41, 28, false);
+
+  if (!scene.textures.exists('map_sign_plaque')) {
+    const pw = 304;
+    const ph = 42;
+    const tex = scene.textures.createCanvas('map_sign_plaque', pw, ph);
+    const ctx = tex.getContext();
+    const ox = 6;
+    const oy = 4;
+
+    ctx.fillStyle = 'rgba(59, 33, 13, 0.34)';
+    drawRoundedRectPath(ctx, ox, oy + 5, 292, 30, 10);
+    ctx.fill();
+
+    ctx.fillStyle = '#9b6232';
+    drawRoundedRectPath(ctx, ox, oy + 2, 292, 28, 10);
+    ctx.fill();
+
+    ctx.strokeStyle = '#572e11';
+    ctx.lineWidth = 2.5;
+    drawRoundedRectPath(ctx, ox, oy + 2, 292, 28, 10);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(255, 223, 173, 0.25)';
+    drawRoundedRectPath(ctx, ox + 6, oy + 4, 280, 9, 5);
+    ctx.fill();
+    tex.refresh();
+  }
+
+  if (!scene.textures.exists('map_flag_pole')) {
+    const tex = scene.textures.createCanvas('map_flag_pole', 24, 80);
+    const ctx = tex.getContext();
+    const cx = 12;
+    const baseY = 74;
+    ctx.fillStyle = '#525860';
+    ctx.fillRect(cx - 3, baseY - 64, 6, 66);
+    ctx.fillStyle = '#bac2cc';
+    ctx.fillRect(cx - 1.5, baseY - 62, 2.5, 62);
+    ctx.fillStyle = '#6b3e0d';
+    ctx.beginPath();
+    ctx.arc(cx, baseY - 67, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffd54f';
+    ctx.beginPath();
+    ctx.arc(cx, baseY - 67, 4.8, 0, Math.PI * 2);
+    ctx.fill();
+    tex.refresh();
+  }
+
+  if (!scene.textures.exists('map_flag_banner')) {
+    const tex = scene.textures.createCanvas('map_flag_banner', 52, 36);
+    const ctx = tex.getContext();
+    const cy = 17;
+    ctx.fillStyle = '#6b3e0d';
+    ctx.beginPath();
+    ctx.moveTo(0, cy - 14);
+    ctx.lineTo(46, cy - 4);
+    ctx.lineTo(35, cy + 4);
+    ctx.lineTo(44, cy + 14);
+    ctx.lineTo(0, cy + 16);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#ffd545';
+    ctx.beginPath();
+    ctx.moveTo(2, cy - 11);
+    ctx.lineTo(42, cy - 3);
+    ctx.lineTo(31, cy + 4);
+    ctx.lineTo(39, cy + 11);
+    ctx.lineTo(2, cy + 13);
+    ctx.closePath();
+    ctx.fill();
+    tex.refresh();
+  }
+
+  if (!scene.textures.exists('map_summit_base')) {
+    const tex = scene.textures.createCanvas('map_summit_base', 64, 108);
+    const ctx = tex.getContext();
+    const cx = 32;
+    const cy = 84;
+    ctx.fillStyle = '#6b3e0d';
+    drawEllipse(ctx, cx, cy + 12, 27, 11);
+    ctx.fill();
+    ctx.fillStyle = '#f5ba2c';
+    drawEllipse(ctx, cx, cy + 6, 24, 9);
+    ctx.fill();
+    ctx.fillStyle = '#ffe16c';
+    drawEllipse(ctx, cx, cy + 2, 17, 6);
+    ctx.fill();
+    ctx.fillStyle = '#5b6169';
+    ctx.fillRect(cx - 3.5, cy - 72, 7, 74);
+    ctx.fillStyle = '#c5cbd2';
+    ctx.fillRect(cx - 1.5, cy - 70, 2.5, 70);
+    ctx.fillStyle = '#ffd54f';
+    ctx.beginPath();
+    ctx.arc(cx, cy - 75, 6, 0, Math.PI * 2);
+    ctx.fill();
+    tex.refresh();
+  }
+
+  if (!scene.textures.exists('map_summit_cloth')) {
+    const tex = scene.textures.createCanvas('map_summit_cloth', 56, 36);
+    const ctx = tex.getContext();
+    const ox = 2;
+    const cy = 18;
+    ctx.fillStyle = '#6b1814';
+    ctx.beginPath();
+    ctx.moveTo(ox, cy - 15);
+    ctx.lineTo(ox + 49, cy - 2);
+    ctx.lineTo(ox, cy + 15);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#f24b3a';
+    ctx.beginPath();
+    ctx.moveTo(ox + 2, cy - 12);
+    ctx.lineTo(ox + 44, cy - 1);
+    ctx.lineTo(ox + 2, cy + 11);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ffbe3b';
+    ctx.beginPath();
+    ctx.moveTo(ox + 2, cy - 3);
+    ctx.lineTo(ox + 33, cy);
+    ctx.lineTo(ox + 2, cy + 5);
+    ctx.closePath();
+    ctx.fill();
+    tex.refresh();
+  }
+
+  bakeDigitBitmapFont(scene, 'map_digits_gold_tex', 'map_num_gold', '#fffdf5', '#7a4508');
+  bakeDigitBitmapFont(scene, 'map_digits_stone_tex', 'map_num_stone', '#f1f4f7', '#3d4247');
+}
+

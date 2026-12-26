@@ -82,8 +82,6 @@ export class GameScene extends Phaser.Scene {
     this.bgFallbackG = null;
     this.motes = null;
     this.topHudGroup = null;
-    this._boardMaskG = null;
-    this._boardMaskFilter = null;
     this._boardOrigin = { x: BOARD_CONFIG.originX, y: BOARD_CONFIG.originY };
     this._pendingBoardRelayout = false;
     this.boardBgGroup = null;
@@ -817,26 +815,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   _buildBoardContainers() {
-    const { originX, originY, innerSize } = BOARD_CONFIG;
-
-    this._boardMaskG = this.make.graphics({ x: 0, y: 0, add: false });
-    this._boardMaskG.fillStyle(0xffffff);
-    this._boardMaskG.fillRoundedRect(originX - 4, originY - 4, innerSize + 8, innerSize + 8, 12);
-
     this.boardContainer = this.add.container(0, 0).setDepth(8);
-    if (this.game.renderer.type === Phaser.WEBGL && this.boardContainer.enableFilters) {
-      this.boardContainer.enableFilters();
-      this._boardMaskFilter = this.boardContainer.filters.external.addMask(
-        this._boardMaskG,
-        false,
-        this.cameras.main
-      );
-      this._boardMaskFilter.autoUpdate = false;
-      this._boardMaskFilter.needsUpdate = true;
-    } else {
-      this.boardContainer.setMask(this._boardMaskG.createGeometryMask());
-    }
-
     this.overLayer = this.add.container(0, 0).setDepth(9);
 
     this.selectionRing = this.add.graphics().setDepth(7.5).setVisible(false);
@@ -849,6 +828,38 @@ export class GameScene extends Phaser.Scene {
     this.screenFlash = this.add
       .rectangle(VIEWPORT.centerX, VIEWPORT.centerY, VIEWPORT.width, VIEWPORT.height, 0xfff9db, 0)
       .setDepth(22);
+  }
+
+  _applyBoardClipToSprite(sprite) {
+    if (!sprite || !sprite.scene || !sprite.frame) return;
+    const texW = sprite.frame.realWidth || sprite.width || 256;
+    const texH = sprite.frame.realHeight || sprite.height || 256;
+    const sy = Math.abs(sprite.scaleY) || 1;
+    const topWorld = sprite.y - texH * sy * sprite.originY;
+    const bottomWorld = sprite.y + texH * sy * (1 - sprite.originY);
+    const boardTop = BOARD_CONFIG.originY - 4;
+    const boardBottom = BOARD_CONFIG.originY + BOARD_CONFIG.innerSize + 4;
+
+    if (topWorld >= boardTop && bottomWorld <= boardBottom) {
+      sprite.setVisible(true);
+      sprite.setCrop();
+      return;
+    }
+    if (bottomWorld <= boardTop || topWorld >= boardBottom) {
+      sprite.setVisible(false);
+      return;
+    }
+
+    const cropTop = Math.max(0, (boardTop - topWorld) / sy);
+    const cropBottom = Math.max(0, (bottomWorld - boardBottom) / sy);
+    const cropH = Math.max(0, texH - cropTop - cropBottom);
+    if (cropH <= 0.5) {
+      sprite.setVisible(false);
+      return;
+    }
+
+    sprite.setVisible(true);
+    sprite.setCrop(0, cropTop, texW, cropH);
   }
 
   _buildBoosterBar() {
@@ -1102,21 +1113,6 @@ export class GameScene extends Phaser.Scene {
     this._pendingBoardRelayout = false;
     this._stopHint();
 
-    if (this._boardMaskG) {
-      this._boardMaskG.clear();
-      this._boardMaskG.fillStyle(0xffffff);
-      this._boardMaskG.fillRoundedRect(
-        BOARD_CONFIG.originX - 4,
-        BOARD_CONFIG.originY - 4,
-        BOARD_CONFIG.innerSize + 8,
-        BOARD_CONFIG.innerSize + 8,
-        12
-      );
-      if (this._boardMaskFilter) {
-        this._boardMaskFilter.needsUpdate = true;
-      }
-    }
-
     if (this.engine && this.boardBgGroup) {
       this._rebuildBoardSurface();
     }
@@ -1297,6 +1293,13 @@ export class GameScene extends Phaser.Scene {
             duration: 200,
             delay,
             ease: 'Back.easeOut',
+            onComplete: () => {
+              if (sprite && sprite.active) {
+                sprite.setAlpha(1);
+                sprite.setVisible(true);
+                sprite.setCrop();
+              }
+            },
           });
         }
 
@@ -3232,7 +3235,14 @@ export class GameScene extends Phaser.Scene {
         duration,
         delay: (colIndex % 3) * TIMINGS.fallStaggerMs,
         ease: 'Quad.easeIn',
+        onUpdate: () => {
+          this._applyBoardClipToSprite(sprite);
+        },
         onComplete: () => {
+          if (sprite && sprite.active) {
+            sprite.setVisible(true);
+            sprite.setCrop();
+          }
           this.soundMgr.playLand();
           this._smallBounceLand(sprite, targetY);
           pending -= 1;
@@ -3259,6 +3269,7 @@ export class GameScene extends Phaser.Scene {
         const sprite = this._createCellSprite(type, toRow, col, start.x, start.y);
         this.sprites[toRow][col] = sprite;
         if (!sprite) return;
+        this._applyBoardClipToSprite(sprite);
         scheduleFastFall(sprite, Math.abs(toRow - spawnRow), target.y, col);
       });
     });
