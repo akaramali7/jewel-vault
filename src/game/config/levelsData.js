@@ -244,10 +244,10 @@ function buildLevel(id) {
   const posInChapter = (id - 1) % 10; // 0..9
   const chapter = CHAPTER_INFO[chapterIndex];
 
-  // Pacing curve: levels ending in 5 or 9 are breather levels; multiples of 10 are milestones!
-  const isBreather = posInChapter === 4 || posInChapter === 8;
+  // Pacing curve: every 5th level (5, 10, 15, ..., 100) is a breather; every 10th is also a milestone!
+  const isBreather = id % 5 === 0;
   const isMilestone = posInChapter === 9;
-  const difficulty = (id - 1) / 99; // 0.0 -> 1.0
+  const difficulty = id <= 10 ? 0 : (id - 10) / 90; // 0.0 on Lv 1-10 -> 1.0 on Lv 100
 
   // Select varied board shape cleanly tailored to mechanics
   let shapeKey = SHAPE_ROTATION[(id + chapterIndex) % SHAPE_ROTATION.length];
@@ -411,15 +411,17 @@ function buildLevel(id) {
   const scoreFactor = isEarlyColorTier ? SPAWN_TUNING.earlyScoreFactor : SPAWN_TUNING.lateScoreFactor;
   const collectFactor = isEarlyColorTier ? SPAWN_TUNING.earlyCollectFactor : SPAWN_TUNING.lateCollectFactor;
 
-  // Chapter 1 & stone/mixed levels feature Collect Gem or Score goals
+  // Chapter 1 (Lv 1-10 easy) & stone/mixed levels feature Collect Gem or Score goals
   if (goals.length === 0 || (id <= 10 && id % 2 === 0)) {
     const gemType = (id - 1) % jewelCount;
     const baseCollect = isBreather
-      ? 14
-      : Math.min(34, 16 + Math.floor(id * 0.35) + (isMilestone ? 6 : 0));
+      ? Math.max(12, id <= 10 ? 12 : 16)
+      : id <= 10
+        ? 11 + id
+        : Math.min(34, 16 + Math.floor(difficulty * 18) + (isMilestone ? 4 : 0));
     const collectCount = Math.round(baseCollect * collectFactor);
     if (id % 3 === 1 && id <= 10) {
-      const scoreTarget = (2600 + id * 320 + (isMilestone ? 600 : 0)) * scoreFactor;
+      const scoreTarget = (1800 + id * 190) * scoreFactor;
       goals.push({ type: 'score', target: Math.round(scoreTarget / 100) * 100 });
     } else {
       goals.push({ type: 'collect', jewelType: gemType, target: collectCount });
@@ -432,12 +434,12 @@ function buildLevel(id) {
     });
   }
 
-  // Generous, verified-winnable move budget calibrated for 5-color early levels & extra specials
-  let neededMoves = 16;
+  // Smooth move budget: generous for Lv 1-10 and every 5th breather, gradually tighter on harder levels
+  let neededMoves = id <= 10 ? 20 : 16;
   const scorePerMove = isEarlyColorTier ? SPAWN_TUNING.earlyScorePerMove : SPAWN_TUNING.lateScorePerMove;
   goals.forEach((g) => {
     if (g.type === 'score') neededMoves = Math.max(neededMoves, Math.ceil(g.target / scorePerMove));
-    if (g.type === 'collect') neededMoves = Math.max(neededMoves, Math.ceil(g.target * (isEarlyColorTier ? 0.66 : 0.72)));
+    if (g.type === 'collect') neededMoves = Math.max(neededMoves, Math.ceil(g.target * (isEarlyColorTier ? 0.78 : 0.74)));
     if (g.type === 'ice') neededMoves = Math.max(neededMoves, Math.ceil(g.target * 1.15) + 4);
     if (g.type === 'chest') neededMoves = Math.max(neededMoves, g.target * 3 + 6);
     if (g.type === 'crown') neededMoves = Math.max(neededMoves, g.target * 4 + 10);
@@ -447,16 +449,19 @@ function buildLevel(id) {
 
   if (goals.length >= 2) neededMoves += 5;
   if (goals.length >= 3) neededMoves += 4;
-  if (isMilestone) neededMoves += 4;
-  if (isBreather) neededMoves += 6;
+  if (isMilestone) neededMoves += 3;
+  if (isBreather) neededMoves += 5;
 
-  // Keep move budget snappy yet genuinely winnable (18..46 moves)
-  const moveTrim = isEarlyColorTier && !isBreather ? SPAWN_TUNING.earlyMoveTrim : 0;
-  const moves = Math.max(18, Math.min(46, neededMoves + (id <= 5 ? 4 : 2) - moveTrim));
+  // Easy bonus on levels 1-10; gentle gradual tightening on harder chapters
+  const earlyBonus = id <= 10 ? 4 : 0;
+  const hardTrim = id > 10 && !isBreather ? Math.floor(difficulty * 3) : 0;
+  const moveTrim = isEarlyColorTier && !isBreather ? SPAWN_TUNING.earlyMoveTrim : hardTrim;
+  const moves = Math.max(18, Math.min(46, neededMoves + earlyBonus + 2 - moveTrim));
 
-  // Score & 1-3 star thresholds scaled smoothly by color count, moves & goals
+  // Score & 1-3 star thresholds scaled smoothly by color count, moves & gradual difficulty
   const scoreGoal = goals.find((g) => g.type === 'score');
-  const baseStar1 = (moves * 110 + activeCells.length * 14) * scoreFactor;
+  const rampMult = 1 + difficulty * 0.14;
+  const baseStar1 = (moves * 105 + activeCells.length * 13) * scoreFactor * rampMult;
   const star1 = scoreGoal ? scoreGoal.target : Math.round(baseStar1 / 100) * 100;
   const star2 = Math.round((star1 * SPAWN_TUNING.star2Multiplier) / 100) * 100;
   const star3 = Math.round((star1 * SPAWN_TUNING.star3Multiplier) / 100) * 100;

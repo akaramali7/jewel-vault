@@ -83,10 +83,13 @@ export class GameScene extends Phaser.Scene {
     this.droppedCrowns = 0;
     this.brokenLocks = 0;
     this.mossClearedThisTurn = false;
-    // Concurrency tracking for safe swapping while cascades settle
+    // Concurrency & run safety tracking (prevents stale timers and freezes on bomb combos/resets)
     this.colBusy = [];
     this.swapLockedCells = new Set();
     this.activeOps = 0;
+    this.runId = 0;
+    this.lastMoveBonus = 0;
+    this.lastUnusedMoves = 0;
     this.twinkleEvent = null;
     // Object pools for stable 60fps VFX
     this.sparklePool = [];
@@ -112,6 +115,13 @@ export class GameScene extends Phaser.Scene {
     this._buildSwipeHint();
     this._bindInput();
     this._bindKeyboard();
+
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.runId += 1;
+      this._stopHint();
+      if (this.time) this.time.removeAllEvents();
+      this.specialFxMap.clear();
+    });
 
     this.resetLevel();
   }
@@ -908,15 +918,18 @@ export class GameScene extends Phaser.Scene {
    * ======================================================= */
 
   resetLevel() {
+    this.runId += 1;
     this._clearModal();
     this._stopHint();
     this.time.removeAllEvents();
     this.specialFxMap.clear();
-    this.tweens.killTweensOf(this.boardContainer.list);
-    this.underLayer.removeAll(true);
-    this.boardContainer.removeAll(true);
-    this.overLayer.removeAll(true);
-    this.fxContainer.removeAll(true);
+    [this.underLayer, this.boardContainer, this.overLayer, this.fxContainer].forEach((layer) => {
+      if (!layer) return;
+      if (Array.isArray(layer.list) && layer.list.length > 0) {
+        this.tweens.killTweensOf(layer.list);
+      }
+      layer.removeAll(true);
+    });
     this._initVfxPools();
 
     this.level = getLevelConfig(this.levelIndex);
@@ -940,6 +953,8 @@ export class GameScene extends Phaser.Scene {
     this.colBusy = Array(this.level.cols).fill(0);
     this.swapLockedCells.clear();
     this.activeOps = 0;
+    this.lastMoveBonus = 0;
+    this.lastUnusedMoves = 0;
     this.activeBooster = null;
     if (this.boosterBar) this._refreshBoosterHud();
 
@@ -1246,10 +1261,9 @@ export class GameScene extends Phaser.Scene {
 
   _canAcceptPlayerInput() {
     return (
-      this.state !== STATE.WIN &&
-      this.state !== STATE.LOSE &&
-      this.state !== STATE.BONUS &&
-      this.state !== STATE.SHUFFLING &&
+      this.state === STATE.IDLE &&
+      this.activeOps === 0 &&
+      this.colBusy.every((v) => v === 0) &&
       this.movesLeft > 0
     );
   }
@@ -1901,8 +1915,10 @@ export class GameScene extends Phaser.Scene {
         }
       }
     } else if (spA === SPECIAL_TYPES.COLOR || spB === SPECIAL_TYPES.COLOR) {
+      // Note: engine.swapCells(a, b) already ran before _triggerBombCombo, so the OTHER jewel/bomb
+      // originally at b (if spA was COLOR) is now at `a`, and vice versa!
       const otherSp = spA === SPECIAL_TYPES.COLOR ? spB : spA;
-      const otherCell = spA === SPECIAL_TYPES.COLOR ? b : a;
+      const otherCell = spA === SPECIAL_TYPES.COLOR ? a : b;
       const targetColor = this.engine.isMatchable(otherCell.row, otherCell.col)
         ? this.engine.grid[otherCell.row][otherCell.col]
         : this._mostAbundantColor();
@@ -2088,8 +2104,12 @@ export class GameScene extends Phaser.Scene {
       }
     };
 
-    while (queue.length > 0) {
+    const MAX_BOMB_EXPANSIONS = 64;
+    let expanded = 0;
+    while (queue.length > 0 && expanded < MAX_BOMB_EXPANSIONS) {
       const b = queue.shift();
+      if (!b || !this.engine.inBounds(b.row, b.col)) continue;
+      expanded += 1;
       const baseDelay = b.delayMs || 0;
       const center = this._cellCenter(b.row, b.col);
       const spec = JEWEL_TYPES[b.color] || JEWEL_TYPES[0];
@@ -2182,6 +2202,7 @@ export class GameScene extends Phaser.Scene {
     pullTargets = null,
     cellDelays = null
   ) {
+    const runId = this.runId;
     const touchedCols = new Set();
     const hitChests = new Set();
     const hitMoss = new Set();
@@ -2316,7 +2337,7 @@ export class GameScene extends Phaser.Scene {
           const targetScale = newSp.getData('baseScale') || JEWEL_BASE_SCALE;
           newSp.setScale(targetScale * 0.12).setAlpha(0);
           this.time.delayedCall(120, () => {
-            if (!newSp.active || !newSp.scene) return;
+            if (runId !== this.runId || !newSp.active || !newSp.scene) return;
             newSp.setAlpha(1);
             this.tweens.add({ targets: newSp, scale: targetScale, duration: 210, ease: 'Back.easeOut' });
             this._spawnRing(center.x, center.y, 0xfff5aa, 2.2);
@@ -2439,6 +2460,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.time.delayedCall(Math.min(420, maxDelay) + TIMINGS.popMs, () => {
+      if (runId !== this.runId || !this.sys || !this.sys.isActive()) return;
       this._applyGravityForColumns(touchedCols, chainCombo);
     });
   }
@@ -2661,14 +2683,19 @@ export class GameScene extends Phaser.Scene {
   }
 
   _damageChestAt(r, c) {
-    this.engine.chestHp[r][c] -= 1;
+    if (!this.engine || !this.engine.inBounds(r, c)) return false;
+    const cellVal = this.engine.grid[r][c];
+    if (cellVal !== CELL_TYPES.CHEST && cellVal !== CELL_TYPES.HEAVY_CHEST) return false;
+
+    this.engine.chestHp[r][c] = Math.max(0, (this.engine.chestHp[r][c] || 1) - 1);
     const hp = this.engine.chestHp[r][c];
     const sprite = this.sprites[r][c];
     const center = this._cellCenter(r, c);
-    const isHeavy = this.engine.grid[r][c] === CELL_TYPES.HEAVY_CHEST;
+    const isHeavy = cellVal === CELL_TYPES.HEAVY_CHEST;
 
     if (hp <= 0) {
       this.engine.grid[r][c] = null;
+      this.engine.specials[r][c] = SPECIAL_TYPES.NONE;
       this.engine.chestHp[r][c] = 0;
       this.sprites[r][c] = null;
       this.openedChests += 1;
@@ -2676,25 +2703,30 @@ export class GameScene extends Phaser.Scene {
       this._spawnColorBurst(center.x, center.y, 0xffdc4d);
       this._spawnRing(center.x, center.y, 0xffe46b, 1.55);
       this._spawnFloatingScore(center.x, center.y, '+180', true);
-      if (sprite) {
+      if (sprite && sprite.scene) {
+        this.tweens.killTweensOf(sprite);
         this.tweens.add({
           targets: sprite,
           scale: 0,
           alpha: 0,
           duration: 130,
           ease: 'Back.easeIn',
-          onComplete: () => sprite.destroy(),
+          onComplete: () => {
+            if (sprite.scene) sprite.destroy();
+          },
         });
       }
       return true;
     }
 
-    if (sprite) {
+    if (sprite && sprite.scene) {
       const nextKey = isHeavy
         ? hp === 2
           ? ASSET_KEYS.heavyChest2
           : ASSET_KEYS.heavyChest1
         : ASSET_KEYS.chest1;
+      this.tweens.killTweensOf(sprite);
+      sprite.setPosition(center.x, center.y);
       sprite.setTexture(nextKey);
       this.tweens.add({
         targets: sprite,
@@ -2702,6 +2734,9 @@ export class GameScene extends Phaser.Scene {
         duration: 42,
         yoyo: true,
         repeat: 2,
+        onComplete: () => {
+          if (sprite.scene) sprite.setX(center.x);
+        },
       });
     }
     this._spawnColorBurst(center.x, center.y, 0xffc64d);
@@ -2721,15 +2756,19 @@ export class GameScene extends Phaser.Scene {
         scale: 0,
         alpha: 0,
         duration: 120,
-        onComplete: () => mossImg.destroy(),
+        onComplete: () => {
+          if (mossImg.scene) mossImg.destroy();
+        },
       });
     }
   }
 
   _applyGravityForColumns(touchedCols, chainCombo) {
+    const runId = this.runId;
     let pending = 0;
 
     const finishAllCols = () => {
+      if (runId !== this.runId || !this.sys || !this.sys.isActive()) return;
       // Check if any Golden Crowns reached the bottom active row (including after horizontal swaps!)
       const crownExitCols = new Set();
       for (let c = 0; c < this.level.cols; c += 1) {
@@ -2749,7 +2788,7 @@ export class GameScene extends Phaser.Scene {
           this._spawnFloatingScore(center.x, center.y, '+300', true);
           this._refreshGoalHud();
 
-          if (sp) {
+          if (sp && sp.scene) {
             this.tweens.add({
               targets: sp,
               y: center.y + 72,
@@ -2757,7 +2796,9 @@ export class GameScene extends Phaser.Scene {
               alpha: 0,
               duration: 180,
               ease: 'Quad.easeIn',
-              onComplete: () => sp.destroy(),
+              onComplete: () => {
+                if (sp.scene) sp.destroy();
+              },
             });
           }
         }
@@ -2861,15 +2902,24 @@ export class GameScene extends Phaser.Scene {
   }
 
   _checkSettled() {
-    if (this.activeOps > 0) return;
+    if (this.activeOps > 0 || this.colBusy.some((v) => v > 0)) return;
+    if (
+      this.state === STATE.WIN ||
+      this.state === STATE.LOSE ||
+      this.state === STATE.BONUS ||
+      this.state === STATE.SHUFFLING
+    ) {
+      return;
+    }
 
+    // Always resolve ALL remaining cascade matches before checking win or lose!
     const leftoverMatches = this._findReadyMatches();
     if (leftoverMatches.length > 0) {
       this._resolveMatches(leftoverMatches, 1);
       return;
     }
 
-    // 1. Check Win FIRST (all goals met!)
+    // 1. Check Win FIRST (all goals completed -> unused moves convert to bonus points!)
     if (this._areAllGoalsMet()) {
       this._triggerWinSequence();
       return;
@@ -2890,7 +2940,7 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    // 3. Check Lose when out of moves
+    // 3. Lose ONLY when moves strictly reach 0 AFTER all cascades and ops have settled!
     if (this.movesLeft <= 0) {
       this.state = STATE.LOSE;
       this.soundMgr.playLose();
@@ -2898,7 +2948,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
-    // 4. Deadlock check
+    // 4. Deadlock check (never lose while moves remain — reshuffle cleanly!)
     if (this.engine.findValidMoves().length === 0) {
       this._performShuffle();
       return;
@@ -2909,6 +2959,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   _performShuffle() {
+    const runId = this.runId;
     this.state = STATE.SHUFFLING;
     this._showToast('Shuffling…');
     this.soundMgr.playShuffle();
@@ -2921,9 +2972,10 @@ export class GameScene extends Phaser.Scene {
         const sprite = this.sprites[r][c];
         const nextType = this.engine.grid[r][c];
         const spec = JEWEL_TYPES[nextType];
-        if (!sprite || !spec) continue;
+        if (!sprite || !sprite.scene || !spec) continue;
         const baseScale = sprite.getData('baseScale') || JEWEL_BASE_SCALE;
 
+        this.tweens.killTweensOf(sprite);
         this.tweens.add({
           targets: sprite,
           scale: 0,
@@ -2931,6 +2983,7 @@ export class GameScene extends Phaser.Scene {
           duration: TIMINGS.shuffleMs / 2,
           ease: 'Back.easeIn',
           onComplete: () => {
+            if (runId !== this.runId || !sprite.active || !sprite.scene) return;
             sprite.setTexture(spec.textureKey);
             sprite.setData('type', nextType);
             sprite.setAngle(-20);
@@ -2947,15 +3000,20 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.time.delayedCall(TIMINGS.shuffleMs + 120, () => {
+      if (runId !== this.runId || !this.sys || !this.sys.isActive()) return;
       this.state = STATE.IDLE;
       this._scheduleHint();
     });
   }
 
   _triggerWinSequence() {
+    const runId = this.runId;
     this.state = STATE.BONUS;
+    this.lastUnusedMoves = Math.max(0, this.movesLeft);
+    this.lastMoveBonus = this.lastUnusedMoves * SCORING.moveBonusPoints;
 
     const finishWin = () => {
+      if (runId !== this.runId || !this.sys || !this.sys.isActive()) return;
       const earned = Math.max(1, this.level.starThresholds.filter((t) => this.score >= t).length);
       const earnedBoosters = progressStore.recordWin(this.level.id, this.score, earned, TOTAL_LEVELS);
       this._refreshBoosterHud();
@@ -2973,6 +3031,7 @@ export class GameScene extends Phaser.Scene {
     let step = 0;
 
     const tick = () => {
+      if (runId !== this.runId || !this.sys || !this.sys.isActive()) return;
       if (this.movesLeft <= 0) {
         this.time.delayedCall(380, finishWin);
         return;
@@ -3293,13 +3352,38 @@ export class GameScene extends Phaser.Scene {
         .setOrigin(0.5)
     );
 
+    const remainingSummary = () => {
+      const labels = {
+        score: 'pts',
+        collect: 'gems',
+        ice: 'ice',
+        chest: 'chests',
+        crown: 'crowns',
+        lock: 'locks',
+        moss: 'moss',
+      };
+      const parts = (this.level.goals || [])
+        .map((g) => ({ g, rem: this._getGoalRemaining(g) }))
+        .filter((x) => x.rem > 0)
+        .map((x) => `${formatNumber(x.rem)} ${labels[x.g.type] || x.g.type}`);
+      return parts.length > 0 ? `0 moves left · Needed: ${parts.join(', ')}` : '0 moves left after all cascades';
+    };
+
+    const outcomeSubtitle = isWin
+      ? this.lastUnusedMoves > 0
+        ? `Goal Completed! · +${formatNumber(this.lastMoveBonus)} move bonus (${this.lastUnusedMoves} left)`
+        : 'Goal Completed on your final move!'
+      : remainingSummary();
+
     card.add(
       this.add
-        .text(0, -ch / 2 + 116, this.level.name, {
+        .text(0, -ch / 2 + 116, outcomeSubtitle, {
           fontFamily: FONTS.ui,
-          fontSize: '20px',
-          fontStyle: '700',
-          color: '#6e492a',
+          fontSize: '16.5px',
+          fontStyle: '800',
+          color: isWin ? '#2b6b3e' : '#8f3a2a',
+          align: 'center',
+          wordWrap: { width: cw - 68 },
         })
         .setOrigin(0.5)
     );

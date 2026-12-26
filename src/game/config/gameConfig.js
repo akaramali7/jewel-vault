@@ -209,28 +209,28 @@ export const SCORING = {
  * when the 6th gem color unlocks, and how level targets scale to compensate.
  */
 export const SPAWN_TUNING = {
-  // Use 5 colors through level 20, then 6 colors for harder levels.
-  earlyLevelMax: 20,
+  // Use 5 colors on levels 1-10 (easy onboarding), then 6 colors from level 11 onward.
+  earlyLevelMax: 10,
   earlyJewelCount: 5,
   standardJewelCount: 6,
 
-  // Moderate refill bias (15-20%) toward colors that can form 4/5-match or L/T swaps.
-  specialRefillBiasChance: 0.18,
-  // Decay bias across cascades so chains stay exciting without running forever.
-  cascadeBiasDecay: 0.55,
+  // Gentle refill bias (~5%) toward colors that can form 4/5-match or L/T swaps.
+  specialRefillBiasChance: 0.05,
+  // Decay bias across cascades so chains stay crisp without running forever.
+  cascadeBiasDecay: 0.5,
   maxBiasedCascadeDepth: 2,
   // Above this cascade depth, avoid spawning immediate auto-matches when possible.
   antiEndlessCascadeDepth: 5,
 
-  // Target & move adjustments so 5-color early levels and extra specials stay well-paced.
-  earlyScoreFactor: 1.08,
-  earlyCollectFactor: 1.12,
-  earlyMoveTrim: 1,
-  earlyScorePerMove: 260,
-  lateScoreFactor: 1.02,
+  // Difficulty curve: levels 1-10 easy, then gradually harder with breather every 5th level.
+  earlyScoreFactor: 0.88,
+  earlyCollectFactor: 0.92,
+  earlyMoveTrim: 0,
+  earlyScorePerMove: 220,
+  lateScoreFactor: 1.04,
   lateCollectFactor: 1.04,
-  lateScorePerMove: 220,
-  // Fair, rewarding 2- and 3-star thresholds (3 stars achievable with smart combos/specials).
+  lateScorePerMove: 215,
+  // Fair, rewarding 2- and 3-star thresholds.
   star2Multiplier: 1.24,
   star3Multiplier: 1.50,
 };
