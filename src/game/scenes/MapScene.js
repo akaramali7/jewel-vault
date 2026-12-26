@@ -80,9 +80,10 @@ export class MapScene extends Phaser.Scene {
     this.livesPill = null;
     this.muteBtn = null;
     this.musicBtn = null;
+    this.focusLevel = 1;
   }
 
-  create() {
+  create(data) {
     this.minScrollY = Math.min(0, -(WORLD_HEIGHT - VIEWPORT.height));
     this.maxScrollY = 0;
     this.nodePositions = [];
@@ -106,6 +107,12 @@ export class MapScene extends Phaser.Scene {
     ensureMapSpriteTextures(this);
     ensureMapChestTextures(this);
 
+    const requested = Number(data?.highlightLevel);
+    const unlockedMax = progressStore.getUnlockedMax();
+    this.focusLevel = Number.isFinite(requested)
+      ? Phaser.Math.Clamp(Math.round(requested), 1, TOTAL_LEVELS)
+      : unlockedMax;
+
     this._buildFixedBackdrop();
     this._buildWorldPath();
     this._buildTopBar();
@@ -113,9 +120,8 @@ export class MapScene extends Phaser.Scene {
     this._bindScrolling();
     this._layout();
 
-    // Always open centered on the player's current unlocked frontier level.
-    const focusLevel = progressStore.getUnlockedMax();
-    this._centerOnLevel(focusLevel);
+    // Always open centered on the requested highlight level or the player's current unlocked frontier level.
+    this._centerOnLevel(this.focusLevel);
 
     this.scale.on(Phaser.Scale.Events.RESIZE, this._layout, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
@@ -606,6 +612,17 @@ export class MapScene extends Phaser.Scene {
     if (slot.hit.input) {
       slot.hit.input.cursor = meta.isUnlocked ? 'pointer' : 'default';
     }
+
+    if (meta.isCurrent) {
+      this.tweens.add({
+        targets: slot.container,
+        scale: { from: 1, to: 1.09 },
+        duration: 720,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
+      });
+    }
   }
 
   _handleNodeTap(slot) {
@@ -653,14 +670,34 @@ export class MapScene extends Phaser.Scene {
       .setVisible(false);
     this.haloLayer.add(halo);
 
+    const haloScaleX = halo.scaleX;
+    const haloScaleY = halo.scaleY;
     const haloTween = this.tweens.add({
       targets: halo,
-      scale: { from: 0.92, to: 1.15 },
-      alpha: { from: 0.52, to: 0.85 },
+      scaleX: { from: haloScaleX * 0.92, to: haloScaleX * 1.18 },
+      scaleY: { from: haloScaleY * 0.92, to: haloScaleY * 1.18 },
+      alpha: { from: 0.55, to: 0.9 },
       duration: 900,
       yoyo: true,
       repeat: -1,
       ease: 'Sine.easeInOut',
+      paused: true,
+    });
+
+    const pulseRing = this.add.graphics().setPosition(meta.x, meta.y + 4).setVisible(false);
+    pulseRing.lineStyle(7, 0xffe45e, 0.92);
+    pulseRing.strokeEllipse(0, 0, meta.rx * 2.18, meta.ry * 2.18);
+    pulseRing.lineStyle(3, 0xffffff, 0.95);
+    pulseRing.strokeEllipse(0, 0, meta.rx * 2.08, meta.ry * 2.08);
+    this.haloLayer.add(pulseRing);
+
+    const pulseRingTween = this.tweens.add({
+      targets: pulseRing,
+      scale: { from: 0.94, to: 1.34 },
+      alpha: { from: 0.95, to: 0.08 },
+      duration: 1150,
+      repeat: -1,
+      ease: 'Sine.easeOut',
       paused: true,
     });
 
@@ -710,10 +747,10 @@ export class MapScene extends Phaser.Scene {
     root.add(flag);
 
     this.currentDecor = {
-      containers: [halo, root],
+      containers: [halo, pulseRing, root],
       topY: meta.y - 110,
       botY: meta.y + 60,
-      tweens: [haloTween, pennantTween, sparkleTween],
+      tweens: [haloTween, pulseRingTween, pennantTween, sparkleTween],
       visible: false,
     };
   }
@@ -1252,7 +1289,7 @@ export class MapScene extends Phaser.Scene {
     }
 
     if (!this.userHasScrolled && this.nodePositions.length > 0) {
-      this._centerOnLevel(progressStore.getUnlockedMax());
+      this._centerOnLevel(this.focusLevel || progressStore.getUnlockedMax());
     } else {
       const clamped = Phaser.Math.Clamp(this.scrollY, this.minScrollY, this.maxScrollY);
       this._setScrollY(clamped);

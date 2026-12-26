@@ -16,7 +16,7 @@ import {
 } from '../config/villageConfig.js';
 import { openDailyChallengeModal } from '../ui/DailyChallengeModal.js';
 import { openSettingsModal } from '../ui/SettingsModal.js';
-import { createLivesPill, openOutOfHeartsModal } from '../ui/LivesUi.js';
+import { createLivesPill } from '../ui/LivesUi.js';
 import { fitText, t } from '../i18n/index.js';
 
 /**
@@ -342,13 +342,8 @@ export class HomeScene extends Phaser.Scene {
     hit.on('pointerup', () => {
       this.soundMgr.unlock();
       this.soundMgr.playSelect();
-      if (!progressStore.hasLives()) {
-        openOutOfHeartsModal(this);
-        return;
-      }
-      this.scene.start('GameScene', {
-        levelIndex: Math.max(0, currentLevel - 1),
-        returnScene: 'MapScene',
+      this.scene.start('MapScene', {
+        highlightLevel: currentLevel,
       });
     });
     hit.on('pointerout', () => {
