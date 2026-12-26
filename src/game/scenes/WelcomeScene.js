@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { ASSET_KEYS, FONTS, VIEWPORT } from '../config/gameConfig.js';
+import { ASSET_KEYS, fitCoverSprite, FONTS, VIEWPORT } from '../config/gameConfig.js';
 import { soundManager } from '../assets/SoundManager.js';
 import { piAuth } from '../core/PiAuth.js';
 import { openPrivacyPolicyModal } from '../ui/PrivacyModal.js';
@@ -19,9 +19,6 @@ export class WelcomeScene extends Phaser.Scene {
     this.motes = null;
     this.heroGroup = null;
     this.logoGroup = null;
-    this.maskShape = null;
-    this.shine = null;
-    this.shineTween = null;
     this.piButton = null;
     this.piButtonLabel = null;
     this.errorText = null;
@@ -156,22 +153,6 @@ export class WelcomeScene extends Phaser.Scene {
     plaque.lineStyle(2, 0xfff5cf, 0.72);
     plaque.strokeRoundedRect(-pw / 2 + 14, -ph / 2 + 14, pw - 28, ph - 28, 22);
     this.logoGroup.add(plaque);
-
-    this.maskShape = this.make.graphics({ x: 0, y: 0, add: false });
-    const shineMask = this.maskShape.createGeometryMask();
-
-    this.shine = this.add.graphics().setBlendMode('ADD').setDepth(6);
-    this.shine.fillStyle(0xfff4c4, 0.24);
-    this.shine.fillPoints(
-      [
-        { x: -70, y: -ph },
-        { x: -12, y: -ph },
-        { x: 56, y: ph },
-        { x: -2, y: ph },
-      ],
-      true
-    );
-    this.shine.setMask(shineMask);
 
     const titleMain = this.add
       .text(0, -14, 'Jewel Vault', {
@@ -399,54 +380,34 @@ export class WelcomeScene extends Phaser.Scene {
     const w = VIEWPORT.width;
     const h = VIEWPORT.height;
     const cx = VIEWPORT.centerX;
-    const cy = VIEWPORT.centerY;
 
-    if (this.bgImage) {
-      this.bgImage.setPosition(cx, cy);
-      this.bgImage.setScale(Math.max(w / this.bgImage.width, h / this.bgImage.height));
-    }
+    fitCoverSprite(this.bgImage, w, h, 1.02);
 
     if (this.scrim) {
       this.scrim.clear();
-      this.scrim.fillGradientStyle(0x183f5e, 0x183f5e, 0x102819, 0x102819, 0.24, 0.24, 0.38, 0.38);
+      this.scrim.fillGradientStyle(0x183f5e, 0x183f5e, 0x102819, 0x102819, 0.22, 0.22, 0.36, 0.36);
       this.scrim.fillRect(0, 0, w, h);
     }
 
-    const heroY = Math.round(Math.max(410, Math.min(h - 380, cy - 34)));
+    const bottomY = h - VIEWPORT.safeBottom - 50;
+    if (this.privacyGroup) {
+      this.privacyGroup.setPosition(cx, bottomY);
+    }
+
+    const availTop = VIEWPORT.safeTop + 36;
+    const availBot = bottomY - 46;
+    const availH = Math.max(420, availBot - availTop);
+    const heroScale = Math.min(1, (w - 48) / 560, availH / 690);
+    const heroY = Math.round(availTop + availH * 0.52);
+
     if (this.heroGroup) {
       this.heroGroup.setPosition(cx, heroY);
+      this.heroGroup.setScale(heroScale);
     }
 
-    const logoWorldY = heroY - 154;
+    const logoWorldY = heroY - Math.round(154 * heroScale);
     if (this.bloom) {
       this.bloom.setPosition(cx, logoWorldY);
-    }
-
-    const pw = 560;
-    const ph = 186;
-    if (this.maskShape) {
-      this.maskShape.clear();
-      this.maskShape.fillStyle(0xffffff);
-      this.maskShape.fillRoundedRect(cx - pw / 2 + 12, logoWorldY - ph / 2 + 12, pw - 24, ph - 24, 24);
-    }
-    if (this.shine) {
-      if (this.shineTween) {
-        this.shineTween.stop();
-        this.shineTween = null;
-      }
-      this.shine.setPosition(cx - pw * 0.75, logoWorldY);
-      this.shineTween = this.tweens.add({
-        targets: this.shine,
-        x: cx + pw * 0.78,
-        duration: 1150,
-        repeat: -1,
-        repeatDelay: 2900,
-        ease: 'Sine.easeInOut',
-      });
-    }
-
-    if (this.privacyGroup) {
-      this.privacyGroup.setPosition(cx, h - 54);
     }
 
     this._rebuildMotes();

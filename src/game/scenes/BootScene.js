@@ -15,6 +15,14 @@ export class BootScene extends Phaser.Scene {
   }
 
   preload() {
+    const bgG = this.add.graphics().setDepth(0);
+    const redrawBg = () => {
+      bgG.clear();
+      bgG.fillGradientStyle(0x52b2f2, 0x52b2f2, 0x629e42, 0x629e42, 1);
+      bgG.fillRect(0, 0, VIEWPORT.width, VIEWPORT.height);
+    };
+    redrawBg();
+
     const loadingText = this.add
       .text(VIEWPORT.centerX, VIEWPORT.centerY, 'Loading Jewel Vault…', {
         fontFamily: FONTS.ui,
@@ -24,9 +32,11 @@ export class BootScene extends Phaser.Scene {
         stroke: '#3a220e',
         strokeThickness: 6,
       })
-      .setOrigin(0.5);
+      .setOrigin(0.5)
+      .setDepth(2);
 
     const onResize = () => {
+      redrawBg();
       if (loadingText && loadingText.active) {
         loadingText.setPosition(VIEWPORT.centerX, VIEWPORT.centerY);
       }
@@ -35,6 +45,7 @@ export class BootScene extends Phaser.Scene {
 
     this.load.on('complete', () => {
       this.scale.off(Phaser.Scale.Events.RESIZE, onResize);
+      bgG.destroy();
       loadingText.destroy();
     });
 

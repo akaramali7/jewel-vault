@@ -10,6 +10,10 @@ export const MIN_VIEWPORT_HEIGHT = 1140;
 export const VIEWPORT = {
   width: GAME_WIDTH,
   height: GAME_HEIGHT,
+  safeTop: 0,
+  safeBottom: 0,
+  safeLeft: 0,
+  safeRight: 0,
   get centerX() {
     return Math.round(this.width / 2);
   },
@@ -17,10 +21,10 @@ export const VIEWPORT = {
     return Math.round(this.height / 2);
   },
   get hudWidth() {
-    return Math.min(this.width, 820);
+    return Math.min(this.width - this.safeLeft - this.safeRight, 820);
   },
   get hudLeft() {
-    return Math.round((this.width - this.hudWidth) / 2);
+    return Math.round(this.safeLeft + (this.width - this.safeLeft - this.safeRight - this.hudWidth) / 2);
   },
   get hudRight() {
     return this.hudLeft + this.hudWidth;
@@ -32,12 +36,9 @@ export function computeViewportSize(containerEl) {
   let ch = typeof window !== 'undefined' ? window.innerHeight : 800;
 
   if (containerEl && typeof window !== 'undefined') {
-    const cs = window.getComputedStyle(containerEl);
-    const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
-    const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
     const rect = containerEl.getBoundingClientRect();
-    const innerW = (rect.width || containerEl.clientWidth || cw) - padX;
-    const innerH = (rect.height || containerEl.clientHeight || ch) - padY;
+    const innerW = rect.width || containerEl.clientWidth || cw;
+    const innerH = rect.height || containerEl.clientHeight || ch;
     if (innerW > 0 && innerH > 0) {
       cw = innerW;
       ch = innerH;
@@ -51,7 +52,33 @@ export function computeViewportSize(containerEl) {
     height = MIN_VIEWPORT_HEIGHT;
     width = Math.max(GAME_WIDTH, Math.round(height * ratio));
   }
-  return { width, height };
+
+  let safeTop = 0;
+  let safeBottom = 0;
+  let safeLeft = 0;
+  let safeRight = 0;
+  if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+    const probe = document.getElementById('safe-area-probe');
+    if (probe) {
+      const pcs = window.getComputedStyle(probe);
+      const scaleToGame = width / Math.max(1, cw);
+      safeTop = Math.round((parseFloat(pcs.paddingTop) || 0) * scaleToGame);
+      safeBottom = Math.round((parseFloat(pcs.paddingBottom) || 0) * scaleToGame);
+      safeLeft = Math.round((parseFloat(pcs.paddingLeft) || 0) * scaleToGame);
+      safeRight = Math.round((parseFloat(pcs.paddingRight) || 0) * scaleToGame);
+    }
+  }
+
+  return { width, height, safeTop, safeBottom, safeLeft, safeRight, cssWidth: cw, cssHeight: ch };
+}
+
+export function fitCoverSprite(sprite, w = VIEWPORT.width, h = VIEWPORT.height, padFactor = 1.02) {
+  if (!sprite) return;
+  const texW = (sprite.frame && sprite.frame.realWidth) || sprite.width || 1;
+  const texH = (sprite.frame && sprite.frame.realHeight) || sprite.height || 1;
+  sprite.setOrigin(0.5);
+  sprite.setPosition(Math.round(w / 2), Math.round(h / 2));
+  sprite.setScale(Math.max(w / texW, h / texH) * padFactor);
 }
 
 export const BOARD_CONFIG = {
@@ -60,8 +87,12 @@ export const BOARD_CONFIG = {
   cellSize: 76,
   framePadding: 26,
   innerGroove: 8,
-  topHudBottom: 262,
-  bottomReserve: 174,
+  get topHudBottom() {
+    return 262 + VIEWPORT.safeTop;
+  },
+  get bottomReserve() {
+    return 174 + VIEWPORT.safeBottom;
+  },
   get innerSize() {
     return this.cols * this.cellSize;
   },
@@ -85,10 +116,10 @@ export const BOARD_CONFIG = {
     return this.frameY + this.framePadding + this.innerGroove;
   },
   get boosterBarY() {
-    return VIEWPORT.height - 78;
+    return VIEWPORT.height - VIEWPORT.safeBottom - 78;
   },
   get swipeHintY() {
-    return VIEWPORT.height - 154;
+    return VIEWPORT.height - VIEWPORT.safeBottom - 154;
   },
 };
 

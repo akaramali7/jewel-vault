@@ -414,8 +414,10 @@ export class MapScene extends Phaser.Scene {
   }
 
   _buildTopBar() {
+    const row1Y = VIEWPORT.safeTop + 56;
+    const row2Y = VIEWPORT.safeTop + 114;
     // 1. Left: rounded carved wooden Back button returning to HomeScene
-    const backBtn = this.add.container(VIEWPORT.hudLeft + 58, 58).setDepth(22);
+    const backBtn = this.add.container(VIEWPORT.hudLeft + 58, row1Y).setDepth(22);
     this.backBtn = backBtn;
     const bBg = this.add.graphics();
     bBg.fillStyle(0x47250b, 0.55);
@@ -446,7 +448,7 @@ export class MapScene extends Phaser.Scene {
     backBtn.add(bHit);
 
     // 2. Center: nailed carved wooden "LEVELS" sign plaque
-    const titleSign = this.add.container(VIEWPORT.centerX, 58).setDepth(21);
+    const titleSign = this.add.container(VIEWPORT.centerX, row1Y).setDepth(21);
     this.titleSign = titleSign;
     const sw = 264;
     const sh = 64;
@@ -485,7 +487,7 @@ export class MapScene extends Phaser.Scene {
     titleSign.add(titleText);
 
     // 3. Right: star icon + translucent pill showing total earned stars / 300
-    const starPill = this.add.container(VIEWPORT.hudRight - 92, 58).setDepth(21);
+    const starPill = this.add.container(VIEWPORT.hudRight - 92, row1Y).setDepth(21);
     this.starPill = starPill;
     const pg = this.add.graphics();
     pg.fillStyle(0x286796, 0.72);
@@ -510,11 +512,11 @@ export class MapScene extends Phaser.Scene {
     starPill.add(starReadout);
 
     // Subtle compact Music & Sound toggles tucked neatly beneath the star pill
-    this.musicBtn = this._createMiniAudioButton(VIEWPORT.hudRight - 102, 114, () => {
+    this.musicBtn = this._createMiniAudioButton(VIEWPORT.hudRight - 102, row2Y, () => {
       this.soundMgr.toggleMusic();
       this._refreshAudioIcons();
     });
-    this.muteBtn = this._createMiniAudioButton(VIEWPORT.hudRight - 48, 114, () => {
+    this.muteBtn = this._createMiniAudioButton(VIEWPORT.hudRight - 48, row2Y, () => {
       this.soundMgr.toggleMute();
       this._refreshAudioIcons();
     });
@@ -582,7 +584,7 @@ export class MapScene extends Phaser.Scene {
     const villageIcon = this.textures.exists('village_fountain_3') ? 'village_fountain_3' : ASSET_KEYS.star;
     this.villageBadge = makeTopBadge(
       VIEWPORT.hudLeft + 92,
-      114,
+      row2Y,
       128,
       42,
       0xc98443,
@@ -600,7 +602,7 @@ export class MapScene extends Phaser.Scene {
     const flameIcon = this.textures.exists('icon_flame') ? 'icon_flame' : ASSET_KEYS.star;
     this.dailyBadge = makeTopBadge(
       VIEWPORT.hudLeft + 230,
-      114,
+      row2Y,
       130,
       42,
       dailyStatus.completedToday ? 0x2c8c50 : 0x2d84ad,
@@ -618,7 +620,7 @@ export class MapScene extends Phaser.Scene {
 
   _buildBottomBanner() {
     const currentLv = progressStore.getUnlockedMax();
-    const bannerY = VIEWPORT.height - 56;
+    const bannerY = VIEWPORT.height - VIEWPORT.safeBottom - 56;
     const bw = 548;
     const bh = 74;
     const banner = this.add.container(VIEWPORT.centerX, bannerY).setDepth(21);
@@ -777,7 +779,7 @@ export class MapScene extends Phaser.Scene {
   _bindScrolling() {
     this.input.on('pointerdown', (pointer) => {
       this.soundMgr.unlock();
-      if (pointer.y < 146 || pointer.y > VIEWPORT.height - 102) return;
+      if (pointer.y < VIEWPORT.safeTop + 146 || pointer.y > VIEWPORT.height - VIEWPORT.safeBottom - 102) return;
       this.isDragging = true;
       this.dragMoved = false;
       this.lastPointerY = pointer.y;
@@ -807,17 +809,19 @@ export class MapScene extends Phaser.Scene {
     this.minScrollY = Math.min(0, -(WORLD_HEIGHT - VIEWPORT.height));
     this._redrawBackdrop();
 
+    const row1Y = VIEWPORT.safeTop + 56;
+    const row2Y = VIEWPORT.safeTop + 114;
     if (this.scrollContainer) {
       this.scrollContainer.x = Math.round((VIEWPORT.width - GAME_WIDTH) / 2);
     }
-    if (this.backBtn) this.backBtn.setPosition(VIEWPORT.hudLeft + 58, 58);
-    if (this.titleSign) this.titleSign.setPosition(VIEWPORT.centerX, 58);
-    if (this.starPill) this.starPill.setPosition(VIEWPORT.hudRight - 92, 58);
-    if (this.musicBtn) this.musicBtn.setPosition(VIEWPORT.hudRight - 102, 114);
-    if (this.muteBtn) this.muteBtn.setPosition(VIEWPORT.hudRight - 48, 114);
-    if (this.villageBadge) this.villageBadge.setPosition(VIEWPORT.hudLeft + 92, 114);
-    if (this.dailyBadge) this.dailyBadge.setPosition(VIEWPORT.hudLeft + 230, 114);
-    if (this.bottomBanner) this.bottomBanner.setPosition(VIEWPORT.centerX, VIEWPORT.height - 56);
+    if (this.backBtn) this.backBtn.setPosition(VIEWPORT.hudLeft + 58, row1Y);
+    if (this.titleSign) this.titleSign.setPosition(VIEWPORT.centerX, row1Y);
+    if (this.starPill) this.starPill.setPosition(VIEWPORT.hudRight - 92, row1Y);
+    if (this.musicBtn) this.musicBtn.setPosition(VIEWPORT.hudRight - 102, row2Y);
+    if (this.muteBtn) this.muteBtn.setPosition(VIEWPORT.hudRight - 48, row2Y);
+    if (this.villageBadge) this.villageBadge.setPosition(VIEWPORT.hudLeft + 92, row2Y);
+    if (this.dailyBadge) this.dailyBadge.setPosition(VIEWPORT.hudLeft + 230, row2Y);
+    if (this.bottomBanner) this.bottomBanner.setPosition(VIEWPORT.centerX, VIEWPORT.height - VIEWPORT.safeBottom - 56);
 
     this._setScrollY(this.scrollY);
   }

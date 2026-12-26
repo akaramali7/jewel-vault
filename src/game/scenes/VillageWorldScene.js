@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { ASSET_KEYS, FONTS, VIEWPORT } from '../config/gameConfig.js';
+import { ASSET_KEYS, fitCoverSprite, FONTS, VIEWPORT } from '../config/gameConfig.js';
 import {
   getCompletedWorldSteps,
   getNextAffordableBuildingInVillage,
@@ -496,23 +496,26 @@ export class VillageWorldScene extends Phaser.Scene {
     const w = VIEWPORT.width;
     const h = VIEWPORT.height;
     const cx = VIEWPORT.centerX;
-    const cy = VIEWPORT.centerY;
 
-    if (this.bgImage) {
-      this.bgImage.setPosition(cx, cy);
-      this.bgImage.setScale(Math.max(w / this.bgImage.width, h / this.bgImage.height));
-    }
+    fitCoverSprite(this.bgImage, w, h, 1.02);
     this._rebuildMotes();
 
-    if (this.backBtn) this.backBtn.setPosition(VIEWPORT.hudLeft + 58, 58);
-    if (this.titleSign) this.titleSign.setPosition(cx - 14, 58);
-    if (this.starBadge) this.starBadge.setPosition(VIEWPORT.hudRight - 90, 58);
+    const topY = VIEWPORT.safeTop + 56;
+    if (this.backBtn) this.backBtn.setPosition(VIEWPORT.hudLeft + 58, topY);
+    if (this.titleSign) this.titleSign.setPosition(cx - 14, topY);
+    if (this.starBadge) this.starBadge.setPosition(VIEWPORT.hudRight - 90, topY);
 
     if (this.worldGroup) {
-      this.worldGroup.setPosition(cx - 360, Math.round(h / 2 - 640));
+      const availTop = topY + 46;
+      const availBot = h - VIEWPORT.safeBottom - 196;
+      const availH = Math.max(680, availBot - availTop);
+      const fit = Math.min(1, availH / 890);
+      const worldCenterOffset = Math.round(availTop + availH / 2 - 665 * fit);
+      this.worldGroup.setScale(fit);
+      this.worldGroup.setPosition(cx - Math.round(360 * fit), worldCenterOffset);
     }
     if (this.luluGroup) {
-      this.luluGroup.setPosition(cx - 360, h - 1280);
+      this.luluGroup.setPosition(cx - 360, h - VIEWPORT.safeBottom - 1280);
     }
   }
 

@@ -1,8 +1,8 @@
 import Phaser from 'phaser';
 import {
   ASSET_KEYS,
+  fitCoverSprite,
   FONTS,
-  JEWEL_TYPES,
   VIEWPORT,
 } from '../config/gameConfig.js';
 import { soundManager } from '../assets/SoundManager.js';
@@ -18,10 +18,11 @@ import { openDailyChallengeModal } from '../ui/DailyChallengeModal.js';
 import { openSettingsModal } from '../ui/SettingsModal.js';
 
 /**
- * Redesigned Home screen built for 3-second clarity:
- * 1. Top: Player name + Settings gear (Sound, Music, Pi Sign in/out, Privacy).
- * 2. Middle: Jewel Vault logo + one huge "PLAY - Level X" button.
- * 3. Below: Two large cards ("My Village" & "Daily Challenge") with icon + one short line.
+ * Clean, uncluttered Home screen:
+ * 1. Top: Player name + Settings gear (Sound, Music, Pi Sign in/out, Privacy), safe-area padded.
+ * 2. Middle: Jewel Vault logo + sleek "PLAY - Level X" button (~60% width, ~56px CSS height).
+ * 3. Bottom: Two compact cards ("My Village" & "Daily Challenge", ~90px CSS height) with safe-area padding.
+ * 4. Full-bleed cover background with zero floating gems near UI and zero WebGL mask artifacts.
  */
 export class HomeScene extends Phaser.Scene {
   constructor() {
@@ -31,7 +32,6 @@ export class HomeScene extends Phaser.Scene {
     this.scrim = null;
     this.bloom = null;
     this.motes = null;
-    this.jewelSpecs = [];
     this.crest = null;
     this.playerNameText = null;
     this.settingsBtn = null;
@@ -39,9 +39,6 @@ export class HomeScene extends Phaser.Scene {
     this.logoGroup = null;
     this.playGroup = null;
     this.cardsGroup = null;
-    this.maskShape = null;
-    this.shine = null;
-    this.shineTween = null;
     this.unsubscribePi = null;
     this._onResize = null;
   }
@@ -50,7 +47,6 @@ export class HomeScene extends Phaser.Scene {
     piAuth.init();
 
     this._buildBackdrop();
-    this._buildFloatingJewels();
     this._buildTopHeader();
     this._buildLogo();
     this._buildPlayButton();
@@ -85,15 +81,15 @@ export class HomeScene extends Phaser.Scene {
 
     this.bloom = this.add
       .image(VIEWPORT.centerX, 380, ASSET_KEYS.glow)
-      .setScale(5.2)
+      .setScale(4.4)
       .setTint(0xfff1bf)
-      .setAlpha(0.34)
+      .setAlpha(0.28)
       .setBlendMode('ADD')
       .setDepth(0.8);
     this.tweens.add({
       targets: this.bloom,
-      scale: { from: 4.8, to: 5.5 },
-      alpha: { from: 0.26, to: 0.42 },
+      scale: { from: 4.1, to: 4.7 },
+      alpha: { from: 0.22, to: 0.34 },
       duration: 2800,
       yoyo: true,
       repeat: -1,
@@ -108,97 +104,27 @@ export class HomeScene extends Phaser.Scene {
     }
     this.motes = this.add
       .particles(0, 0, ASSET_KEYS.mote, {
-        x: { min: 16, max: Math.max(40, VIEWPORT.width - 16) },
-        y: { min: 40, max: Math.max(80, VIEWPORT.height - 20) },
-        speedX: { min: -12, max: 14 },
-        speedY: { min: -24, max: -8 },
-        scale: { start: 0.22, end: 0.62 },
-        alpha: { start: 0, end: 0.56 },
+        x: { min: 24, max: Math.max(48, VIEWPORT.width - 24) },
+        y: { min: VIEWPORT.safeTop + 60, max: Math.max(120, VIEWPORT.height - VIEWPORT.safeBottom - 40) },
+        speedX: { min: -10, max: 12 },
+        speedY: { min: -20, max: -7 },
+        scale: { start: 0.18, end: 0.46 },
+        alpha: { start: 0, end: 0.44 },
         lifespan: { min: 4200, max: 7200 },
-        frequency: 360,
+        frequency: 440,
         quantity: 1,
         blendMode: 'ADD',
       })
       .setDepth(1);
   }
 
-  _buildFloatingJewels() {
-    const placements = [
-      { idx: 0, rx: -274, ry: 0.14, size: 84, angle: -16, bob: 13, dur: 2400, depth: 2 },
-      { idx: 3, rx: 274, ry: 0.15, size: 82, angle: 14, bob: 15, dur: 2650, depth: 2 },
-      { idx: 1, rx: -308, ry: 0.44, size: 78, angle: 10, bob: 12, dur: 2250, depth: 2 },
-      { idx: 4, rx: 308, ry: 0.45, size: 82, angle: -12, bob: 14, dur: 2550, depth: 2 },
-      { idx: 2, rx: -288, ry: 0.68, size: 74, angle: -10, bob: 11, dur: 2800, depth: 2 },
-      { idx: 5, rx: 288, ry: 0.67, size: 78, angle: 15, bob: 12, dur: 2350, depth: 2 },
-    ];
-
-    this.jewelSpecs = [];
-    placements.forEach((p, i) => {
-      const jewelDef = JEWEL_TYPES[p.idx % JEWEL_TYPES.length];
-      const holder = this.add.container(VIEWPORT.centerX + p.rx, VIEWPORT.height * p.ry).setDepth(p.depth);
-      const bobInner = this.add.container(0, 0);
-      holder.add(bobInner);
-
-      const halo = this.add
-        .image(0, 0, ASSET_KEYS.glow)
-        .setDisplaySize(p.size * 1.45, p.size * 1.45)
-        .setTint(jewelDef.lightHex)
-        .setAlpha(0.3)
-        .setBlendMode('ADD');
-      bobInner.add(halo);
-
-      const gem = this.add.image(0, 0, jewelDef.textureKey).setDisplaySize(p.size, p.size);
-      gem.setAngle(p.angle);
-      bobInner.add(gem);
-
-      this.tweens.add({
-        targets: bobInner,
-        y: -p.bob,
-        duration: p.dur,
-        delay: i * 190,
-        yoyo: true,
-        repeat: -1,
-        ease: 'Sine.easeInOut',
-      });
-      this.tweens.add({
-        targets: gem,
-        angle: p.angle + (i % 2 === 0 ? 7 : -7),
-        duration: p.dur * 1.28,
-        delay: i * 140,
-        yoyo: true,
-        repeat: -1,
-        ease: 'Sine.easeInOut',
-      });
-
-      const glint = this.add
-        .image(p.size * 0.24, -p.size * 0.24, ASSET_KEYS.sparkle)
-        .setDisplaySize(30, 30)
-        .setAlpha(0)
-        .setBlendMode('ADD');
-      bobInner.add(glint);
-      this.tweens.add({
-        targets: glint,
-        scale: { from: 0.4, to: 1.08 },
-        alpha: { from: 0, to: 0.92 },
-        angle: 90,
-        duration: 620,
-        yoyo: true,
-        hold: 120,
-        repeat: -1,
-        repeatDelay: 1700 + i * 380,
-        ease: 'Sine.easeInOut',
-      });
-
-      this.jewelSpecs.push({ holder, rx: p.rx, ry: p.ry });
-    });
-  }
-
   _buildTopHeader() {
-    this.crest = this.add.image(42, 54, ASSET_KEYS.crown).setDisplaySize(30, 30).setDepth(10);
+    const topY = VIEWPORT.safeTop + 46;
+    this.crest = this.add.image(VIEWPORT.hudLeft + 38, topY, ASSET_KEYS.crown).setDisplaySize(28, 28).setDepth(10);
     this.crest.setAlpha(0.96);
 
     this.playerNameText = this.add
-      .text(64, 54, 'Guest', {
+      .text(VIEWPORT.hudLeft + 60, topY, 'Guest', {
         fontFamily: FONTS.ui,
         fontSize: '22px',
         fontStyle: '800',
@@ -209,7 +135,7 @@ export class HomeScene extends Phaser.Scene {
       .setOrigin(0, 0.5)
       .setDepth(10);
 
-    this.settingsBtn = this._createSettingsButton(662, 54, () => {
+    this.settingsBtn = this._createSettingsButton(VIEWPORT.hudRight - 50, topY, () => {
       if (this.settingsModal) return;
       this.soundMgr.unlock();
       this.soundMgr.playSelect();
@@ -223,27 +149,25 @@ export class HomeScene extends Phaser.Scene {
     const c = this.add.container(x, y).setDepth(10);
     const bg = this.add.graphics();
     bg.fillStyle(0x3b1e0a, 0.55);
-    bg.fillCircle(0, 3, 26);
+    bg.fillCircle(0, 3, 23);
     bg.fillStyle(0xa86732, 1);
-    bg.fillCircle(0, 0, 26);
+    bg.fillCircle(0, 0, 23);
     bg.lineStyle(2.5, 0xffdfad, 0.82);
-    bg.strokeCircle(0, 0, 25);
+    bg.strokeCircle(0, 0, 22);
     c.add(bg);
 
     const gear = this.add.graphics();
     gear.fillStyle(0xfff6e0, 1);
     for (let i = 0; i < 8; i += 1) {
       const a = (i * Math.PI) / 4;
-      const gx = Math.cos(a) * 11.2;
-      const gy = Math.sin(a) * 11.2;
-      gear.fillCircle(gx, gy, 3.2);
+      gear.fillCircle(Math.cos(a) * 10, Math.sin(a) * 10, 2.9);
     }
-    gear.fillCircle(0, 0, 9.8);
+    gear.fillCircle(0, 0, 8.8);
     gear.fillStyle(0xa86732, 1);
-    gear.fillCircle(0, 0, 4.6);
+    gear.fillCircle(0, 0, 4.1);
     c.add(gear);
 
-    const hit = this.add.circle(0, 0, 32, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+    const hit = this.add.circle(0, 0, 30, 0x000000, 0.001).setInteractive({ useHandCursor: true });
     hit.on('pointerdown', () => this.tweens.add({ targets: c, scale: 0.9, duration: 75, yoyo: true }));
     hit.on('pointerup', onClick);
     c.add(hit);
@@ -259,108 +183,83 @@ export class HomeScene extends Phaser.Scene {
   }
 
   _buildLogo() {
-    this.logoGroup = this.add.container(VIEWPORT.centerX, 390).setDepth(5);
+    this.logoGroup = this.add.container(VIEWPORT.centerX, 380).setDepth(5);
 
     const crownGlow = this.add
-      .image(0, -142, ASSET_KEYS.glow)
-      .setScale(2.2)
+      .image(0, -112, ASSET_KEYS.glow)
+      .setScale(1.85)
       .setTint(0xffe680)
-      .setAlpha(0.56)
+      .setAlpha(0.5)
       .setBlendMode('ADD');
     this.logoGroup.add(crownGlow);
 
-    const crown = this.add.image(0, -148, ASSET_KEYS.crown).setDisplaySize(116, 116);
+    const crown = this.add.image(0, -114, ASSET_KEYS.crown).setDisplaySize(94, 94);
     this.logoGroup.add(crown);
     this.tweens.add({
       targets: [crown, crownGlow],
-      y: '-=10',
+      y: '-=8',
       duration: 1550,
       yoyo: true,
       repeat: -1,
       ease: 'Sine.easeInOut',
     });
 
-    const pw = 576;
-    const ph = 188;
+    const pw = 500;
+    const ph = 154;
     const plaque = this.add.graphics();
-    plaque.fillStyle(0x1f1005, 0.46);
-    plaque.fillRoundedRect(-pw / 2, -ph / 2 + 12, pw, ph, 34);
+    plaque.fillStyle(0x1f1005, 0.44);
+    plaque.fillRoundedRect(-pw / 2, -ph / 2 + 10, pw, ph, 30);
     plaque.fillStyle(0x4d280c, 1);
-    plaque.fillRoundedRect(-pw / 2, -ph / 2, pw, ph, 32);
+    plaque.fillRoundedRect(-pw / 2, -ph / 2, pw, ph, 28);
     plaque.fillGradientStyle(0x9a5c2a, 0x9a5c2a, 0x673915, 0x673915, 1);
-    plaque.fillRoundedRect(-pw / 2 + 8, -ph / 2 + 8, pw - 16, ph - 16, 26);
+    plaque.fillRoundedRect(-pw / 2 + 7, -ph / 2 + 7, pw - 14, ph - 14, 23);
     plaque.fillStyle(0xffffff, 0.14);
-    plaque.fillRoundedRect(-pw / 2 + 24, -ph / 2 + 14, pw - 48, 38, 16);
-    plaque.lineStyle(5, 0xffdc7a, 0.96);
-    plaque.strokeRoundedRect(-pw / 2 + 6, -ph / 2 + 6, pw - 12, ph - 12, 28);
+    plaque.fillRoundedRect(-pw / 2 + 22, -ph / 2 + 12, pw - 44, 30, 13);
+    plaque.lineStyle(4.5, 0xffdc7a, 0.96);
+    plaque.strokeRoundedRect(-pw / 2 + 5, -ph / 2 + 5, pw - 10, ph - 10, 25);
     plaque.lineStyle(2, 0xfff5cf, 0.72);
-    plaque.strokeRoundedRect(-pw / 2 + 14, -ph / 2 + 14, pw - 28, ph - 28, 22);
+    plaque.strokeRoundedRect(-pw / 2 + 12, -ph / 2 + 12, pw - 24, ph - 24, 19);
     this.logoGroup.add(plaque);
 
-    this.maskShape = this.make.graphics({ x: 0, y: 0, add: false });
-    const shineMask = this.maskShape.createGeometryMask();
-
-    this.shine = this.add.graphics().setBlendMode('ADD').setDepth(6);
-    this.shine.fillStyle(0xfff4c4, 0.24);
-    this.shine.fillPoints(
-      [
-        { x: -70, y: -ph },
-        { x: -12, y: -ph },
-        { x: 56, y: ph },
-        { x: -2, y: ph },
-      ],
-      true
-    );
-    this.shine.setMask(shineMask);
-
     const titleMain = this.add
-      .text(0, -14, 'Jewel Vault', {
+      .text(0, -13, 'Jewel Vault', {
         fontFamily: FONTS.display,
-        fontSize: '82px',
+        fontSize: '70px',
         fontStyle: '700',
         color: '#fff6cf',
         stroke: '#3c1d07',
-        strokeThickness: 12,
+        strokeThickness: 11,
       })
       .setOrigin(0.5);
-    titleMain.setShadow(0, 7, 'rgba(32,14,4,0.58)', 8, true, true);
+    titleMain.setShadow(0, 6, 'rgba(32,14,4,0.58)', 8, true, true);
     this.logoGroup.add(titleMain);
 
     const subtitle = this.add
-      .text(0, 52, 'Match Gems & Restore Kingdoms', {
+      .text(0, 42, 'Match Gems & Restore Kingdoms', {
         fontFamily: FONTS.ui,
-        fontSize: '20px',
+        fontSize: '18px',
         fontStyle: '800',
         color: '#ffe6a3',
         stroke: '#3c1d07',
-        strokeThickness: 5,
+        strokeThickness: 4,
       })
       .setOrigin(0.5);
     this.logoGroup.add(subtitle);
 
-    this.tweens.add({
-      targets: this.logoGroup,
-      scale: { from: 0.985, to: 1.022 },
-      duration: 1850,
-      yoyo: true,
-      repeat: -1,
-      ease: 'Sine.easeInOut',
-    });
-
     [
-      { x: -pw / 2 + 12, y: -ph / 2 + 18, delay: 200 },
-      { x: pw / 2 - 14, y: ph / 2 - 22, delay: 1100 },
+      { x: -pw / 2 + 14, y: -ph / 2 + 16, delay: 200 },
+      { x: pw / 2 - 14, y: ph / 2 - 18, delay: 1100 },
     ].forEach((s) => {
       const sp = this.add
         .image(s.x, s.y, ASSET_KEYS.sparkle)
-        .setDisplaySize(44, 44)
+        .setDisplaySize(36, 36)
         .setAlpha(0)
         .setBlendMode('ADD');
       this.logoGroup.add(sp);
       this.tweens.add({
         targets: sp,
-        scale: { from: 0.35, to: 1.15 },
-        alpha: { from: 0, to: 0.95 },
+        scale: { from: 0.35, to: 1.05 },
+        alpha: { from: 0, to: 0.9 },
         angle: 90,
         duration: 640,
         yoyo: true,
@@ -374,67 +273,58 @@ export class HomeScene extends Phaser.Scene {
 
   _buildPlayButton() {
     const currentLevel = progressStore.getUnlockedMax();
-    const btnW = 556;
-    const btnH = 128;
+    const btnW = 432; // 60% of 720 logical width
+    const btnH = 104; // ~56px CSS height on 375-390px phone screens
 
     this.playGroup = this.add.container(VIEWPORT.centerX, 660).setDepth(5);
 
     const glow = this.add
       .image(0, 0, ASSET_KEYS.glow)
-      .setDisplaySize(btnW * 1.32, btnH * 2.1)
+      .setDisplaySize(btnW * 1.24, btnH * 1.85)
       .setTint(0x5eff9a)
-      .setAlpha(0.32)
+      .setAlpha(0.26)
       .setBlendMode('ADD');
     this.playGroup.add(glow);
 
     const g = this.add.graphics();
-    g.fillStyle(0x072b15, 0.56);
-    g.fillRoundedRect(-btnW / 2, -btnH / 2 + 12, btnW, btnH, 34);
+    g.fillStyle(0x072b15, 0.52);
+    g.fillRoundedRect(-btnW / 2, -btnH / 2 + 10, btnW, btnH, 28);
     g.fillStyle(0x0c5427, 1);
-    g.fillRoundedRect(-btnW / 2, -btnH / 2 + 6, btnW, btnH, 32);
+    g.fillRoundedRect(-btnW / 2, -btnH / 2 + 5, btnW, btnH, 26);
     g.fillGradientStyle(0x2cd96b, 0x2cd96b, 0x11853f, 0x11853f, 1);
-    g.fillRoundedRect(-btnW / 2, -btnH / 2, btnW, btnH, 32);
-    g.fillStyle(0xffffff, 0.3);
-    g.fillRoundedRect(-btnW / 2 + 22, -btnH / 2 + 9, btnW - 44, 36, 16);
-    g.lineStyle(4.5, 0xfff3c4, 0.92);
-    g.strokeRoundedRect(-btnW / 2 + 2, -btnH / 2 + 2, btnW - 4, btnH - 4, 30);
+    g.fillRoundedRect(-btnW / 2, -btnH / 2, btnW, btnH, 26);
+    g.fillStyle(0xffffff, 0.28);
+    g.fillRoundedRect(-btnW / 2 + 18, -btnH / 2 + 8, btnW - 36, 28, 13);
+    g.lineStyle(4, 0xfff3c4, 0.92);
+    g.strokeRoundedRect(-btnW / 2 + 2, -btnH / 2 + 2, btnW - 4, btnH - 4, 24);
     this.playGroup.add(g);
 
     const labelStr = `PLAY - Level ${currentLevel}`;
-    const labelFontSize = currentLevel >= 100 ? '38px' : '42px';
+    const labelFontSize = currentLevel >= 100 ? '30px' : '33px';
     const label = this.add
-      .text(20, -1, labelStr, {
+      .text(16, -1, labelStr, {
         fontFamily: FONTS.ui,
         fontSize: labelFontSize,
         fontStyle: '800',
         color: '#ffffff',
         stroke: '#0a4a22',
-        strokeThickness: 7,
+        strokeThickness: 6,
       })
       .setOrigin(0.5);
 
-    const triX = Math.max(-btnW / 2 + 52, -label.width / 2 - 22);
+    const triX = Math.max(-btnW / 2 + 40, -label.width / 2 - 16);
     const tri = this.add.graphics();
     tri.fillStyle(0xffffff, 1);
-    tri.fillTriangle(triX - 10, -17, triX - 10, 17, triX + 18, 0);
+    tri.fillTriangle(triX - 8, -14, triX - 8, 14, triX + 15, 0);
     this.playGroup.add(tri);
     this.playGroup.add(label);
-
-    const pulseTween = this.tweens.add({
-      targets: this.playGroup,
-      scale: { from: 1, to: 1.035 },
-      duration: 1200,
-      yoyo: true,
-      repeat: -1,
-      ease: 'Sine.easeInOut',
-    });
 
     const hit = this.add
       .rectangle(0, 0, btnW + 8, btnH + 8, 0x000000, 0.001)
       .setInteractive({ useHandCursor: true });
     hit.on('pointerdown', () => {
-      pulseTween.pause();
-      this.tweens.add({ targets: this.playGroup, scale: 0.94, duration: 75 });
+      const base = this.playGroup.getData('baseScale') || 1;
+      this.tweens.add({ targets: this.playGroup, scale: base * 0.94, duration: 75 });
     });
     hit.on('pointerup', () => {
       this.soundMgr.unlock();
@@ -445,11 +335,11 @@ export class HomeScene extends Phaser.Scene {
       });
     });
     hit.on('pointerout', () => {
+      const base = this.playGroup.getData('baseScale') || 1;
       this.tweens.add({
         targets: this.playGroup,
-        scale: 1,
+        scale: base,
         duration: 90,
-        onComplete: () => pulseTween.resume(),
       });
     });
     this.playGroup.add(hit);
@@ -458,9 +348,9 @@ export class HomeScene extends Phaser.Scene {
   _buildFeatureCards() {
     this.cardsGroup = this.add.container(VIEWPORT.centerX, 1020).setDepth(5);
 
-    const cw = 304;
-    const ch = 210;
-    const gap = 28;
+    const cw = 312;
+    const ch = 168; // ~90px CSS height on mobile portrait
+    const gap = 22;
     const offsetX = cw / 2 + gap / 2;
 
     const villageState = progressStore.getVillageState();
@@ -474,7 +364,7 @@ export class HomeScene extends Phaser.Scene {
     const crownCount = villageState.crownCount || 0;
     const doneSteps = getCompletedRestorationSteps(villageState.buildings);
 
-    let villageLine = 'Restore buildings with ★';
+    let villageLine = 'Restore buildings ★';
     if (giftCount > 0) {
       villageLine = 'Free daily gift ready!';
     } else if (nextBuild) {
@@ -494,9 +384,8 @@ export class HomeScene extends Phaser.Scene {
       dailyLine = `Play today · ${dailyStatus.effectiveStreak}d streak`;
     }
 
-    // 1. Left Card: My Village
     const vIconKey = this.textures.exists('village_fountain_3') ? 'village_fountain_3' : ASSET_KEYS.star;
-    const vCard = this._createLargeFeatureCard({
+    const vCard = this._createCompactFeatureCard({
       x: -offsetX,
       w: cw,
       h: ch,
@@ -507,7 +396,7 @@ export class HomeScene extends Phaser.Scene {
       strokeCol: nextBuild || giftCount > 0 ? 0xffe478 : 0xffdfad,
       glowTint: nextBuild || giftCount > 0 ? 0xffdf6b : 0,
       iconKey: vIconKey,
-      iconSize: 78,
+      iconSize: 60,
       title: 'My Village',
       titleStroke: '#3a1d08',
       subtitle: villageLine,
@@ -519,9 +408,8 @@ export class HomeScene extends Phaser.Scene {
     });
     this.cardsGroup.add(vCard);
 
-    // 2. Right Card: Daily Challenge
     const flameKey = this.textures.exists('icon_flame') ? 'icon_flame' : ASSET_KEYS.star;
-    const dCard = this._createLargeFeatureCard({
+    const dCard = this._createCompactFeatureCard({
       x: offsetX,
       w: cw,
       h: ch,
@@ -532,7 +420,7 @@ export class HomeScene extends Phaser.Scene {
       strokeCol: dailyStatus.completedToday ? 0x9cf0b4 : 0xffe49e,
       glowTint: dailyStatus.completedToday ? 0 : 0x69d6ff,
       iconKey: flameKey,
-      iconSize: 74,
+      iconSize: 58,
       iconTint: dailyStatus.completedToday ? 0xb5ffc8 : null,
       title: 'Daily Challenge',
       titleStroke: '#11354a',
@@ -546,22 +434,22 @@ export class HomeScene extends Phaser.Scene {
     this.cardsGroup.add(dCard);
   }
 
-  _createLargeFeatureCard(cfg) {
+  _createCompactFeatureCard(cfg) {
     const card = this.add.container(cfg.x, 0);
     const { w, h } = cfg;
 
     if (cfg.glowTint) {
       const glow = this.add
         .image(0, 0, ASSET_KEYS.glow)
-        .setDisplaySize(w * 1.25, h * 1.45)
+        .setDisplaySize(w * 1.18, h * 1.35)
         .setTint(cfg.glowTint)
-        .setAlpha(0.32)
+        .setAlpha(0.28)
         .setBlendMode('ADD');
       card.add(glow);
       this.tweens.add({
         targets: glow,
-        alpha: { from: 0.2, to: 0.48 },
-        duration: 1150,
+        alpha: { from: 0.18, to: 0.42 },
+        duration: 1200,
         yoyo: true,
         repeat: -1,
         ease: 'Sine.easeInOut',
@@ -569,16 +457,16 @@ export class HomeScene extends Phaser.Scene {
     }
 
     const g = this.add.graphics();
-    g.fillStyle(cfg.shadowCol, 0.54);
-    g.fillRoundedRect(-w / 2, -h / 2 + 10, w, h, 26);
+    g.fillStyle(cfg.shadowCol, 0.5);
+    g.fillRoundedRect(-w / 2, -h / 2 + 8, w, h, 24);
     g.fillStyle(cfg.rimCol, 1);
-    g.fillRoundedRect(-w / 2, -h / 2 + 5, w, h, 24);
+    g.fillRoundedRect(-w / 2, -h / 2 + 4, w, h, 22);
     g.fillGradientStyle(cfg.topCol, cfg.topCol, cfg.botCol, cfg.botCol, 1);
-    g.fillRoundedRect(-w / 2, -h / 2, w, h, 24);
+    g.fillRoundedRect(-w / 2, -h / 2, w, h, 22);
     g.fillStyle(0xffffff, 0.18);
-    g.fillRoundedRect(-w / 2 + 16, -h / 2 + 8, w - 32, 30, 13);
-    g.lineStyle(3.5, cfg.strokeCol, 0.92);
-    g.strokeRoundedRect(-w / 2 + 2, -h / 2 + 2, w - 4, h - 4, 22);
+    g.fillRoundedRect(-w / 2 + 14, -h / 2 + 7, w - 28, 22, 10);
+    g.lineStyle(3, cfg.strokeCol, 0.92);
+    g.strokeRoundedRect(-w / 2 + 2, -h / 2 + 2, w - 4, h - 4, 20);
     card.add(g);
 
     const icon = this.add.image(0, -34, cfg.iconKey).setDisplaySize(cfg.iconSize, cfg.iconSize);
@@ -587,9 +475,9 @@ export class HomeScene extends Phaser.Scene {
 
     card.add(
       this.add
-        .text(0, 28, cfg.title, {
+        .text(0, 18, cfg.title, {
           fontFamily: FONTS.ui,
-          fontSize: '27px',
+          fontSize: '24px',
           fontStyle: '800',
           color: '#fff8e7',
           stroke: cfg.titleStroke,
@@ -600,9 +488,9 @@ export class HomeScene extends Phaser.Scene {
 
     card.add(
       this.add
-        .text(0, 62, cfg.subtitle, {
+        .text(0, 49, cfg.subtitle, {
           fontFamily: FONTS.ui,
-          fontSize: '16.5px',
+          fontSize: '15px',
           fontStyle: '800',
           color: cfg.subtitleCol,
           stroke: cfg.subtitleStroke,
@@ -630,88 +518,63 @@ export class HomeScene extends Phaser.Scene {
     const w = VIEWPORT.width;
     const h = VIEWPORT.height;
     const cx = VIEWPORT.centerX;
-    const cy = VIEWPORT.centerY;
 
-    if (this.bgImage) {
-      this.bgImage.setPosition(cx, cy);
-      this.bgImage.setScale(Math.max(w / this.bgImage.width, h / this.bgImage.height));
-    }
+    fitCoverSprite(this.bgImage, w, h, 1.02);
 
     if (this.scrim) {
       this.scrim.clear();
-      this.scrim.fillGradientStyle(0x183f5e, 0x183f5e, 0x102819, 0x102819, 0.22, 0.22, 0.36, 0.36);
+      this.scrim.fillGradientStyle(0x183f5e, 0x183f5e, 0x102819, 0x102819, 0.18, 0.18, 0.34, 0.34);
       this.scrim.fillRect(0, 0, w, h);
     }
 
-    if (this.crest) this.crest.setPosition(VIEWPORT.hudLeft + 42, 54);
-    if (this.playerNameText) this.playerNameText.setPosition(VIEWPORT.hudLeft + 64, 54);
-    if (this.settingsBtn) this.settingsBtn.setPosition(VIEWPORT.hudRight - 58, 54);
+    const topY = VIEWPORT.safeTop + 46;
+    const headerBottom = topY + 32;
+    if (this.crest) this.crest.setPosition(VIEWPORT.hudLeft + 38, topY);
+    if (this.playerNameText) this.playerNameText.setPosition(VIEWPORT.hudLeft + 60, topY);
+    if (this.settingsBtn) this.settingsBtn.setPosition(VIEWPORT.hudRight - 50, topY);
 
-    // Responsive 3-zone vertical distribution filling the whole screen cleanly:
-    // Header (top) -> Cards (anchored lower zone) -> Logo & Huge PLAY button centered in middle
-    const cardHalfH = 105;
-    const bottomMargin = Math.round(Math.max(46, Math.min(108, h * 0.068)));
-    const cardsY = h - bottomMargin - cardHalfH;
-    const cardsTop = cardsY - cardHalfH;
+    // Compact cards anchored near bottom with safe-area padding
+    const cardRawW = 646;
+    const cardHalfH = 84;
+    const cardFit = Math.min(1, (w - VIEWPORT.safeLeft - VIEWPORT.safeRight - 36) / cardRawW);
+    const bottomPad = VIEWPORT.safeBottom + Math.round(Math.max(36, Math.min(72, h * 0.045)));
+    const cardsY = h - bottomPad - Math.round(cardHalfH * cardFit);
+    const cardsTop = cardsY - Math.round(cardHalfH * cardFit);
     if (this.cardsGroup) {
-      const cardFit = Math.min(1, (w - 36) / 636);
       this.cardsGroup.setPosition(cx, cardsY);
       this.cardsGroup.setScale(cardFit);
     }
 
-    const midTop = 98;
-    const midBottom = cardsTop - 28;
-    const midHeight = Math.max(440, midBottom - midTop);
-    const logoSpanTop = 204; // floating crown reach above logo center
-    const logoSpanBot = 94;  // plaque bottom below logo center
-    const playHalfH = 64;
-    const gap = Math.round(Phaser.Math.Clamp((midHeight - (logoSpanTop + logoSpanBot + playHalfH * 2)) * 0.36, 40, 116));
-    const stackH = logoSpanTop + logoSpanBot + gap + playHalfH * 2;
-    const stackTop = midTop + Math.round((midHeight - stackH) / 2);
+    // Even vertical spacing from top header -> logo -> Play -> bottom cards
+    const logoTopReach = 161;
+    const logoBotReach = 77;
+    const logoTotalH = logoTopReach + logoBotReach;
+    const playH = 104;
+    const totalContentH = logoTotalH + playH;
+    const availH = Math.max(320, cardsTop - headerBottom);
 
-    const logoWorldY = stackTop + logoSpanTop;
-    const playWorldY = logoWorldY + logoSpanBot + gap + playHalfH;
+    const heroFit = Math.min(1, (w - VIEWPORT.safeLeft - VIEWPORT.safeRight - 44) / 500, (availH - 72) / totalContentH);
+    const safeHeroFit = Math.max(0.72, heroFit);
+    const gap = Math.max(20, Math.round((availH - totalContentH * safeHeroFit) / 3));
+
+    const logoWorldY = headerBottom + gap + Math.round(logoTopReach * safeHeroFit);
+    const playWorldY =
+      logoWorldY + Math.round(logoBotReach * safeHeroFit) + gap + Math.round((playH / 2) * safeHeroFit);
 
     if (this.logoGroup) {
       this.logoGroup.setPosition(cx, logoWorldY);
+      this.logoGroup.setScale(safeHeroFit);
     }
     if (this.playGroup) {
-      const playFit = Math.min(1, (w - 48) / 556);
+      const playWScale = Math.min(safeHeroFit, (w * 0.62) / 432);
       this.playGroup.setPosition(cx, playWorldY);
-      this.playGroup.setData('baseScale', playFit);
+      this.playGroup.setData('baseScale', playWScale);
+      this.playGroup.setScale(playWScale);
     }
 
     if (this.bloom) {
       this.bloom.setPosition(cx, logoWorldY);
     }
-
-    const pw = 576;
-    const ph = 188;
-    if (this.maskShape) {
-      this.maskShape.clear();
-      this.maskShape.fillStyle(0xffffff);
-      this.maskShape.fillRoundedRect(cx - pw / 2 + 12, logoWorldY - ph / 2 + 12, pw - 24, ph - 24, 24);
-    }
-    if (this.shine) {
-      if (this.shineTween) {
-        this.shineTween.stop();
-        this.shineTween = null;
-      }
-      this.shine.setPosition(cx - pw * 0.75, logoWorldY);
-      this.shineTween = this.tweens.add({
-        targets: this.shine,
-        x: cx + pw * 0.78,
-        duration: 1150,
-        repeat: -1,
-        repeatDelay: 2900,
-        ease: 'Sine.easeInOut',
-      });
-    }
-
-    this.jewelSpecs.forEach((js) => {
-      const spreadX = w > 900 ? js.rx * 1.48 : js.rx;
-      js.holder.setPosition(cx + spreadX, Math.round(h * js.ry));
-    });
 
     this._rebuildMotes();
   }

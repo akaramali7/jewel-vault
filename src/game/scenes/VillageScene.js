@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { ASSET_KEYS, FONTS, VIEWPORT } from '../config/gameConfig.js';
+import { ASSET_KEYS, fitCoverSprite, FONTS, VIEWPORT } from '../config/gameConfig.js';
 import {
   getBuildingById,
   getNextAffordableBuildingInVillage,
@@ -760,28 +760,30 @@ export class VillageScene extends Phaser.Scene {
     const w = VIEWPORT.width;
     const h = VIEWPORT.height;
     const cx = VIEWPORT.centerX;
-    const cy = VIEWPORT.centerY;
 
-    if (this.bgImage) {
-      this.bgImage.setPosition(cx, cy);
-      this.bgImage.setScale(Math.max(w / this.bgImage.width, h / this.bgImage.height));
-    }
+    fitCoverSprite(this.bgImage, w, h, 1.02);
     this._rebuildMotes();
 
-    if (this.backBtn) this.backBtn.setPosition(VIEWPORT.hudLeft + 48, 56);
-    if (this.worldBtn) this.worldBtn.setPosition(VIEWPORT.hudLeft + 114, 56);
-    if (this.titleSign) this.titleSign.setPosition(cx - 6, 56);
-    if (this.starBadge) this.starBadge.setPosition(VIEWPORT.hudRight - 84, 56);
-    if (this.dailyPill) this.dailyPill.setPosition(VIEWPORT.hudRight - 108, 118);
+    const topY = VIEWPORT.safeTop + 56;
+    if (this.backBtn) this.backBtn.setPosition(VIEWPORT.hudLeft + 48, topY);
+    if (this.worldBtn) this.worldBtn.setPosition(VIEWPORT.hudLeft + 114, topY);
+    if (this.titleSign) this.titleSign.setPosition(cx - 6, topY);
+    if (this.starBadge) this.starBadge.setPosition(VIEWPORT.hudRight - 84, topY);
+    if (this.dailyPill) this.dailyPill.setPosition(VIEWPORT.hudRight - 108, topY + 62);
 
     if (this.worldGroup) {
-      this.worldGroup.setPosition(cx - 360, Math.round(h / 2 - 640));
+      const availTop = topY + 96;
+      const availBot = h - VIEWPORT.safeBottom - 540;
+      const availH = Math.max(420, availBot - availTop);
+      const fit = Math.min(1, availH / 540);
+      this.worldGroup.setScale(fit);
+      this.worldGroup.setPosition(cx - Math.round(360 * fit), Math.round(availTop + availH / 2 - 440 * fit));
     }
     if (this.luluGroup) {
-      this.luluGroup.setPosition(cx - 360, h - 1280);
+      this.luluGroup.setPosition(cx - 360, h - VIEWPORT.safeBottom - 1280);
     }
     if (this.drawerContainer) {
-      this.drawerContainer.setPosition(cx, h - 196);
+      this.drawerContainer.setPosition(cx, h - VIEWPORT.safeBottom - 196);
     }
   }
 
@@ -1017,7 +1019,7 @@ export class VillageScene extends Phaser.Scene {
     this.isAnimatingBuild = true;
     const node = this.buildingNodes.get(buildingId);
     const startX = VIEWPORT.hudRight - 134;
-    const startY = 56;
+    const startY = VIEWPORT.safeTop + 56;
     const wx = this.worldGroup ? this.worldGroup.x : 0;
     const wy = this.worldGroup ? this.worldGroup.y : 0;
     const targetBx = wx + b.x;
@@ -1269,6 +1271,9 @@ export class VillageScene extends Phaser.Scene {
       if (!container.scene) return;
       scrim.setPosition(VIEWPORT.centerX, VIEWPORT.centerY);
       scrim.setSize(VIEWPORT.width, VIEWPORT.height);
+      if (scrim.input && scrim.input.hitArea) {
+        scrim.input.hitArea.setSize(VIEWPORT.width, VIEWPORT.height);
+      }
       card.setPosition(VIEWPORT.centerX, VIEWPORT.centerY + 24);
       card.setScale(fitScale());
     };

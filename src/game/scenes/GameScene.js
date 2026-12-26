@@ -3,6 +3,7 @@ import {
   ASSET_KEYS,
   BOARD_CONFIG,
   BOOSTER_TYPES,
+  fitCoverSprite,
   FONTS,
   JEWEL_TYPES,
   SCORING,
@@ -81,9 +82,8 @@ export class GameScene extends Phaser.Scene {
     this.bgFallbackG = null;
     this.motes = null;
     this.topHudGroup = null;
-    this._hudOakMaskG = null;
-    this._hudOakMaskRect = null;
     this._boardMaskG = null;
+    this._boardMaskFilter = null;
     this._boardOrigin = { x: BOARD_CONFIG.originX, y: BOARD_CONFIG.originY };
     this._pendingBoardRelayout = false;
     this.boardBgGroup = null;
@@ -205,7 +205,7 @@ export class GameScene extends Phaser.Scene {
   _buildBackground() {
     if (this.textures.exists(ASSET_KEYS.natureBg)) {
       this.bgImage = this.add.image(VIEWPORT.centerX, VIEWPORT.centerY, ASSET_KEYS.natureBg).setDepth(0);
-      this.bgImage.setScale(Math.max(VIEWPORT.width / this.bgImage.width, VIEWPORT.height / this.bgImage.height));
+      fitCoverSprite(this.bgImage, VIEWPORT.width, VIEWPORT.height, 1.02);
       this.bgFallbackG = null;
     } else {
       this.bgImage = null;
@@ -255,21 +255,11 @@ export class GameScene extends Phaser.Scene {
     outerEdge.fillRoundedRect(x - 3, y - 3, width + 6, height + 6, radius + 3);
     container.add(outerEdge);
 
-    if (this.textures.exists(ASSET_KEYS.oakWood)) {
-      const wood = this.add.tileSprite(x + width / 2, y + height / 2, width, height, ASSET_KEYS.oakWood);
-      wood.setTileScale(0.45, 0.45);
+    const oakKey = this._getRoundedOakTexture(width, height, radius);
+    if (oakKey) {
+      const wood = this.add.image(x + width / 2, y + height / 2, oakKey);
       wood.setTint(0xdba56e);
-
-      const offsetX = parentContainer ? parentContainer.x : 0;
-      const maskG = this.make.graphics({ x: 0, y: 0, add: false });
-      maskG.fillStyle(0xffffff);
-      maskG.fillRoundedRect(offsetX + x, y, width, height, radius);
-      wood.setMask(maskG.createGeometryMask());
       container.add(wood);
-      if (parentContainer) {
-        this._hudOakMaskG = maskG;
-        this._hudOakMaskRect = { x, y, width, height, radius };
-      }
     } else {
       const fallback = this.add.graphics();
       fallback.fillGradientStyle(0xab6f3b, 0xab6f3b, 0x6f411e, 0x6f411e, 1);
@@ -305,6 +295,44 @@ export class GameScene extends Phaser.Scene {
 
     if (parentContainer) parentContainer.add(container);
     return container;
+  }
+
+  _getRoundedOakTexture(width, height, radius) {
+    if (!this.textures.exists(ASSET_KEYS.oakWood)) return null;
+    const key = `oak_panel_${width}x${height}x${radius}`;
+    if (this.textures.exists(key)) return key;
+
+    const srcImg = this.textures.get(ASSET_KEYS.oakWood).getSourceImage();
+    if (!srcImg) return null;
+
+    const tex = this.textures.createCanvas(key, width, height);
+    const ctx = tex.getContext();
+    const r = Math.min(radius, width / 2, height / 2);
+    ctx.clearRect(0, 0, width, height);
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(r, 0);
+    ctx.lineTo(width - r, 0);
+    ctx.quadraticCurveTo(width, 0, width, r);
+    ctx.lineTo(width, height - r);
+    ctx.quadraticCurveTo(width, height, width - r, height);
+    ctx.lineTo(r, height);
+    ctx.quadraticCurveTo(0, height, 0, height - r);
+    ctx.lineTo(0, r);
+    ctx.quadraticCurveTo(0, 0, r, 0);
+    ctx.closePath();
+    ctx.clip();
+
+    const tileW = Math.max(64, Math.round((srcImg.width || 1024) * 0.45));
+    const tileH = Math.max(64, Math.round((srcImg.height || 1024) * 0.45));
+    for (let tx = 0; tx < width; tx += tileW) {
+      for (let ty = 0; ty < height; ty += tileH) {
+        ctx.drawImage(srcImg, tx, ty, tileW, tileH);
+      }
+    }
+    ctx.restore();
+    tex.refresh();
+    return key;
   }
 
   /**
@@ -794,10 +822,20 @@ export class GameScene extends Phaser.Scene {
     this._boardMaskG = this.make.graphics({ x: 0, y: 0, add: false });
     this._boardMaskG.fillStyle(0xffffff);
     this._boardMaskG.fillRoundedRect(originX - 4, originY - 4, innerSize + 8, innerSize + 8, 12);
-    const mask = this._boardMaskG.createGeometryMask();
 
     this.boardContainer = this.add.container(0, 0).setDepth(8);
-    this.boardContainer.setMask(mask);
+    if (this.game.renderer.type === Phaser.WEBGL && this.boardContainer.enableFilters) {
+      this.boardContainer.enableFilters();
+      this._boardMaskFilter = this.boardContainer.filters.external.addMask(
+        this._boardMaskG,
+        false,
+        this.cameras.main
+      );
+      this._boardMaskFilter.autoUpdate = false;
+      this._boardMaskFilter.needsUpdate = true;
+    } else {
+      this.boardContainer.setMask(this._boardMaskG.createGeometryMask());
+    }
 
     this.overLayer = this.add.container(0, 0).setDepth(9);
 
@@ -1016,8 +1054,7 @@ export class GameScene extends Phaser.Scene {
     const cy = VIEWPORT.centerY;
 
     if (this.bgImage) {
-      this.bgImage.setPosition(cx, cy);
-      this.bgImage.setScale(Math.max(w / this.bgImage.width, h / this.bgImage.height));
+      fitCoverSprite(this.bgImage, w, h, 1.02);
     } else if (this.bgFallbackG) {
       this.bgFallbackG.clear();
       this.bgFallbackG.fillGradientStyle(0x4ea6dc, 0x4ea6dc, 0x7cb854, 0x62993e, 1);
@@ -1032,13 +1069,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     if (this.topHudGroup) {
-      this.topHudGroup.x = cx - 360;
-      if (this._hudOakMaskG && this._hudOakMaskRect) {
-        const r = this._hudOakMaskRect;
-        this._hudOakMaskG.clear();
-        this._hudOakMaskG.fillStyle(0xffffff);
-        this._hudOakMaskG.fillRoundedRect(this.topHudGroup.x + r.x, r.y, r.width, r.height, r.radius);
-      }
+      this.topHudGroup.setPosition(cx - 360, VIEWPORT.safeTop);
     }
 
     if (this.boosterBar) {
@@ -1081,6 +1112,9 @@ export class GameScene extends Phaser.Scene {
         BOARD_CONFIG.innerSize + 8,
         12
       );
+      if (this._boardMaskFilter) {
+        this._boardMaskFilter.needsUpdate = true;
+      }
     }
 
     if (this.engine && this.boardBgGroup) {
@@ -3754,6 +3788,9 @@ export class GameScene extends Phaser.Scene {
       if (!container.scene) return;
       scrim.setPosition(VIEWPORT.centerX, VIEWPORT.centerY);
       scrim.setSize(VIEWPORT.width, VIEWPORT.height);
+      if (scrim.input && scrim.input.hitArea) {
+        scrim.input.hitArea.setSize(VIEWPORT.width, VIEWPORT.height);
+      }
       card.setPosition(VIEWPORT.centerX, VIEWPORT.centerY - 14);
       card.setScale(fitScale());
     };
