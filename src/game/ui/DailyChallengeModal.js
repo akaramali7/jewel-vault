@@ -7,6 +7,7 @@ import {
   getStreakRewardForDay,
 } from '../config/dailyConfig.js';
 import { progressStore } from '../core/ProgressStore.js';
+import { openOutOfHeartsModal } from './LivesUi.js';
 
 /**
  * Interactive Daily Challenge briefing & 7-day escalating streak ladder modal.
@@ -390,6 +391,11 @@ export function openDailyChallengeModal(scene, onClosed = null) {
   hit.on('pointerup', () => {
     scene.soundMgr?.unlock();
     scene.soundMgr?.playSelect();
+    if (!progressStore.hasLives()) {
+      container.destroy(true);
+      openOutOfHeartsModal(scene);
+      return;
+    }
     const originScene = scene.scene.key;
     container.destroy(true);
     scene.scene.start('GameScene', { mode: 'daily', dailyDateKey: todayKey, returnScene: originScene });

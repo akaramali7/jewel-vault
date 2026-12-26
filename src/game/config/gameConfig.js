@@ -149,9 +149,11 @@ export const ASSET_KEYS = {
   boosterHammer: 'icon_booster_hammer',
   boosterShuffle: 'icon_booster_shuffle',
   boosterSwap: 'icon_booster_swap',
+  heart: 'icon_heart',
   gemsSheet: 'gems_sheet',
   shard: 'fx_shard',
   levelMapBg: 'level_map_bg',
+  mapChest: 'map_chest',
 };
 
 export const SPECIAL_TYPES = {
@@ -173,6 +175,7 @@ export const ASSET_PATHS = {
   oakWood: '/src/assets/images/warm_oak_wood_1798239541083.jpg',
   gemsSheet: '/assets/aistudio/file_00000000672c924688b6c57f5b25e96d_f20632f0.png',
   levelMapBg: '/assets/aistudio/7bebe27d-534f-46d0-b607-f0ec35512b3f_bf8680ed.jpeg',
+  mapChest: '/chest.png',
 };
 
 /**

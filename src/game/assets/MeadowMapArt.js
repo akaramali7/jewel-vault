@@ -8,7 +8,6 @@
  */
 
 import { GAME_WIDTH } from '../config/gameConfig.js';
-import { CHAPTER_INFO } from '../config/levels.js';
 
 export const MEADOW_LAYOUT = {
   totalLevels: 100,
@@ -29,6 +28,14 @@ export function getMeadowNodeCoords(levelId) {
   const wave2 = Math.sin(idx * 0.24 + 0.9) * 32;
   const x = Math.round(GAME_WIDTH / 2 + Math.max(-210, Math.min(210, wave1 + wave2)));
   const y = Math.round(MEADOW_LAYOUT.worldHeight - MEADOW_LAYOUT.bottomPad - idx * MEADOW_LAYOUT.nodeSpacingY);
+  return { x, y };
+}
+
+/** Shared placement coordinate for milestone chests beside Levels 10, 20, ..., 100. */
+export function getMeadowChestCoords(levelId) {
+  const node = getMeadowNodeCoords(levelId);
+  const x = node.x > GAME_WIDTH / 2 ? node.x - 98 : node.x + 98;
+  const y = node.y - 4;
   return { x, y };
 }
 
@@ -352,66 +359,6 @@ function drawRock(ctx, x, y, scale) {
   ctx.restore();
 }
 
-function drawGiftBox(ctx, x, y) {
-  ctx.save();
-  ctx.translate(x, y);
-
-  // Soft warm glow
-  const g = ctx.createRadialGradient(0, -4, 4, 0, -4, 34);
-  g.addColorStop(0, 'rgba(255, 240, 120, 0.72)');
-  g.addColorStop(1, 'rgba(255, 240, 120, 0)');
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(0, -4, 34, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Shadow
-  ctx.fillStyle = 'rgba(42, 68, 26, 0.35)';
-  ctx.beginPath();
-  ctx.ellipse(0, 18, 20, 6, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Box base
-  ctx.fillStyle = '#f2be2e';
-  ctx.strokeStyle = '#75410c';
-  ctx.lineWidth = 2.6;
-  ctx.beginPath();
-  ctx.roundRect(-16, -6, 32, 23, 4);
-  ctx.fill();
-  ctx.stroke();
-
-  // Red vertical ribbon
-  ctx.fillStyle = '#e03a3e';
-  ctx.fillRect(-4.5, -6, 9, 23);
-
-  // Lid
-  ctx.fillStyle = '#ffcf48';
-  ctx.beginPath();
-  ctx.roundRect(-19, -14, 38, 11, 4);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#e03a3e';
-  ctx.fillRect(-4.5, -14, 9, 11);
-
-  // Bow loops
-  ctx.fillStyle = '#ef4649';
-  ctx.strokeStyle = '#7a191b';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.ellipse(-8, -19, 8, 5, -0.45, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.ellipse(8, -19, 8, 5, 0.45, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(0, -16, 4.2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.restore();
-}
 
 function drawWindingRiver(ctx, river, yOffset) {
   const cy = river.y - yOffset;
@@ -583,71 +530,6 @@ function drawSummitSkyAndHills(ctx, summitY) {
   ctx.stroke();
 }
 
-function drawTreasureChestSummit(ctx, x, y) {
-  ctx.save();
-  ctx.translate(x, y);
-
-  // Warm aura
-  const glow = ctx.createRadialGradient(0, -10, 8, 0, -10, 54);
-  glow.addColorStop(0, 'rgba(255, 240, 145, 0.75)');
-  glow.addColorStop(1, 'rgba(255, 240, 145, 0)');
-  ctx.fillStyle = glow;
-  ctx.beginPath();
-  ctx.arc(0, -10, 54, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Shadow
-  ctx.fillStyle = 'rgba(38, 66, 22, 0.34)';
-  ctx.beginPath();
-  ctx.ellipse(0, 22, 34, 10, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Open chest back & overflowing jewels
-  ctx.fillStyle = '#8a4c1c';
-  ctx.strokeStyle = '#47220a';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.roundRect(-28, -22, 56, 22, 8);
-  ctx.fill();
-  ctx.stroke();
-
-  const gems = [
-    { gx: -14, gy: -4, c: '#ff4270' },
-    { gx: -2, gy: -8, c: '#3ad3ff' },
-    { gx: 11, gy: -5, c: '#3bf06d' },
-    { gx: 4, gy: 0, c: '#ffe038' },
-    { gx: -9, gy: 2, c: '#d054ff' },
-  ];
-  gems.forEach((gm) => {
-    ctx.fillStyle = gm.c;
-    ctx.strokeStyle = '#2d1c10';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(gm.gx, gm.gy, 7.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  });
-
-  // Chest front box & gold straps
-  ctx.fillStyle = '#b97134';
-  ctx.strokeStyle = '#47220a';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.roundRect(-28, 0, 56, 24, 5);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = '#f2be35';
-  ctx.fillRect(-28, 0, 56, 6);
-  ctx.fillRect(-24, 0, 7, 24);
-  ctx.fillRect(17, 0, 7, 24);
-  ctx.beginPath();
-  ctx.roundRect(-6, 4, 12, 12, 3);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.restore();
-}
 
 const CRYSTAL_PALETTES = [
   [
@@ -840,23 +722,6 @@ export function generateMeadowMapChunks(scene) {
           ctx.stroke();
         }
       });
-
-      // 7. Gift box icons tucked beside every chapter milestone (Lv 10, 20, ..., 90)
-      CHAPTER_INFO.forEach((ch) => {
-        if (ch.end >= 100) return;
-        const node = getMeadowNodeCoords(ch.end);
-        const gx = node.x > GAME_WIDTH / 2 ? node.x - 94 : node.x + 94;
-        const gy = node.y - 6;
-        if (gy >= startY - 70 && gy <= startY + h + 70) {
-          drawGiftBox(ctx, gx, gy - startY);
-        }
-      });
-
-      // 8. Summit overflowing treasure chest right beside Level 100!
-      if (topNode.y >= startY - 120 && topNode.y <= startY + h + 120) {
-        const chestX = topNode.x > GAME_WIDTH / 2 ? topNode.x - 96 : topNode.x + 96;
-        drawTreasureChestSummit(ctx, chestX, topNode.y - startY + 2);
-      }
 
       tex.refresh();
     }

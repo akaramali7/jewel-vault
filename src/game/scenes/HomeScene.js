@@ -16,6 +16,7 @@ import {
 } from '../config/villageConfig.js';
 import { openDailyChallengeModal } from '../ui/DailyChallengeModal.js';
 import { openSettingsModal } from '../ui/SettingsModal.js';
+import { createLivesPill, openOutOfHeartsModal } from '../ui/LivesUi.js';
 
 /**
  * Clean, uncluttered Home screen:
@@ -34,6 +35,7 @@ export class HomeScene extends Phaser.Scene {
     this.motes = null;
     this.crest = null;
     this.playerNameText = null;
+    this.livesPill = null;
     this.settingsBtn = null;
     this.settingsModal = null;
     this.logoGroup = null;
@@ -135,6 +137,12 @@ export class HomeScene extends Phaser.Scene {
       .setOrigin(0, 0.5)
       .setDepth(10);
 
+    this.livesPill = createLivesPill(this, VIEWPORT.hudRight - 166, topY, {
+      width: 140,
+      height: 44,
+      depth: 10,
+    });
+
     this.settingsBtn = this._createSettingsButton(VIEWPORT.hudRight - 50, topY, () => {
       if (this.settingsModal) return;
       this.soundMgr.unlock();
@@ -178,7 +186,7 @@ export class HomeScene extends Phaser.Scene {
     if (!this.playerNameText) return;
     const user = piAuth.getUser();
     const raw = user && user.username ? user.username : 'Guest';
-    const label = raw.length > 18 ? `${raw.slice(0, 17)}…` : raw;
+    const label = raw.length > 14 ? `${raw.slice(0, 13)}…` : raw;
     this.playerNameText.setText(label);
   }
 
@@ -329,6 +337,10 @@ export class HomeScene extends Phaser.Scene {
     hit.on('pointerup', () => {
       this.soundMgr.unlock();
       this.soundMgr.playSelect();
+      if (!progressStore.hasLives()) {
+        openOutOfHeartsModal(this);
+        return;
+      }
       this.scene.start('GameScene', {
         levelIndex: Math.max(0, currentLevel - 1),
         returnScene: 'MapScene',
@@ -531,6 +543,7 @@ export class HomeScene extends Phaser.Scene {
     const headerBottom = topY + 32;
     if (this.crest) this.crest.setPosition(VIEWPORT.hudLeft + 38, topY);
     if (this.playerNameText) this.playerNameText.setPosition(VIEWPORT.hudLeft + 60, topY);
+    if (this.livesPill) this.livesPill.setPosition(VIEWPORT.hudRight - 166, topY);
     if (this.settingsBtn) this.settingsBtn.setPosition(VIEWPORT.hudRight - 50, topY);
 
     // Compact cards anchored near bottom with safe-area padding

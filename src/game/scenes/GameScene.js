@@ -30,6 +30,7 @@ import {
   showNewMechanicModal,
   createHandSwipeGuide,
 } from '../ui/TutorialOverlay.js';
+import { createLivesPill, openOutOfHeartsModal } from '../ui/LivesUi.js';
 
 const JEWEL_DISPLAY_SIZE = 72;
 const JEWEL_BASE_SCALE = JEWEL_DISPLAY_SIZE / 256;
@@ -100,6 +101,8 @@ export class GameScene extends Phaser.Scene {
     this.swipeHintText = null;
     this.muteBtn = null;
     this.musicBtn = null;
+    this.livesPill = null;
+    this.lifeChargedThisRun = false;
     this.toastText = null;
     this.screenFlash = null;
     // Boosters
@@ -457,24 +460,24 @@ export class GameScene extends Phaser.Scene {
   _buildHud() {
     this.topHudGroup = this.add.container(VIEWPORT.centerX - 360, 0).setDepth(10);
 
-    // Top bar: Title + Level badge + Map / Restart / Mute circular wooden buttons
+    // Top bar: Title + subtitle stacked cleanly left, Lives pill center-right, circular buttons right
     this.levelTitleText = this.add
-      .text(32, 54, `Level ${this.level.id}`, {
+      .text(28, 46, `Level ${this.level.id}`, {
         fontFamily: FONTS.display,
-        fontSize: '38px',
+        fontSize: '32px',
         fontStyle: '700',
         color: '#fff8e7',
         stroke: '#4e2b10',
-        strokeThickness: 7,
+        strokeThickness: 6,
       })
       .setOrigin(0, 0.5);
     this.levelTitleText.setShadow(0, 4, 'rgba(42,22,8,0.42)', 6, true, true);
     this.topHudGroup.add(this.levelTitleText);
 
     this.chapterSubtitle = this.add
-      .text(220, 58, '', {
+      .text(28, 78, '', {
         fontFamily: FONTS.ui,
-        fontSize: '18px',
+        fontSize: '15px',
         fontStyle: '700',
         color: '#fff4cf',
         stroke: '#4e2b10',
@@ -483,31 +486,38 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0, 0.5);
     this.topHudGroup.add(this.chapterSubtitle);
 
+    this.livesPill = createLivesPill(this, 370, 54, {
+      width: 132,
+      height: 44,
+      depth: 11,
+    });
+    this.topHudGroup.add(this.livesPill);
+
     this.topHudGroup.add(
-      this._createIconButton(476, 54, 'map', () => {
+      this._createIconButton(478, 54, 'map', () => {
         if (this.state === STATE.BONUS) return;
         this.soundMgr.unlock();
         this.soundMgr.playSelect();
+        if (this.state !== STATE.WIN && this.state !== STATE.LOSE && this.hasSwappedOnce) {
+          this._consumeLifeIfNeeded();
+        }
         this.scene.start(this.returnScene || 'MapScene');
       })
     );
 
     this.topHudGroup.add(
-      this._createIconButton(538, 54, 'restart', () => {
-        if (this.state === STATE.BONUS) return;
-        this.soundMgr.unlock();
-        this.soundMgr.playSelect();
-        this.resetLevel();
+      this._createIconButton(540, 54, 'restart', () => {
+        this._handleRestartRequest();
       })
     );
 
-    this.musicBtn = this._createIconButton(600, 54, 'music', () => {
+    this.musicBtn = this._createIconButton(602, 54, 'music', () => {
       this.soundMgr.toggleMusic();
       this._refreshMuteIcon();
     });
     this.topHudGroup.add(this.musicBtn);
 
-    this.muteBtn = this._createIconButton(662, 54, 'mute', () => {
+    this.muteBtn = this._createIconButton(664, 54, 'mute', () => {
       this.soundMgr.toggleMute();
       this._refreshMuteIcon();
     });
@@ -1199,6 +1209,7 @@ export class GameScene extends Phaser.Scene {
     this.dragStartCell = null;
     this.dragStartPointer = null;
     this.hasSwappedOnce = false;
+    this.lifeChargedThisRun = false;
     this.state = STATE.PRE_LEVEL;
 
     this.collectedByType = {};
@@ -1214,10 +1225,11 @@ export class GameScene extends Phaser.Scene {
     this.lastUnusedMoves = 0;
     this.activeBooster = null;
     if (this.boosterBar) this._refreshBoosterHud();
+    this._refreshLivesHud();
 
     if (this.levelTitleText) {
       this.levelTitleText.setText(this.isDaily ? 'Daily Challenge' : `Level ${this.level.id}`);
-      this.levelTitleText.setFontSize(this.isDaily ? '32px' : '38px');
+      this.levelTitleText.setFontSize(this.isDaily ? '28px' : '32px');
     }
     if (this.movesDialLabel) {
       this.movesDialLabel.setText(this.level.isTimed ? 'TIME' : 'MOVES');
@@ -1231,8 +1243,7 @@ export class GameScene extends Phaser.Scene {
             ? 'Milestone'
             : this.level.mechanicBadge || this.level.chapterTitle;
       this.chapterSubtitle.setText(tag);
-      this.chapterSubtitle.setFontSize(this.isDaily ? '16px' : '18px');
-      this.chapterSubtitle.setX(this.levelTitleText.x + this.levelTitleText.width + 12);
+      this.chapterSubtitle.setFontSize('15px');
     }
 
     if (this.scoreText) this.scoreText.setText('0');
@@ -1873,10 +1884,7 @@ export class GameScene extends Phaser.Scene {
       this._refreshMuteIcon();
     });
     this.input.keyboard.on('keydown-R', () => {
-      if (this.state !== STATE.BONUS) {
-        this.soundMgr.unlock();
-        this.resetLevel();
-      }
+      this._handleRestartRequest();
     });
     this.input.keyboard.on('keydown-ENTER', () => {
       if (this.state === STATE.PRE_LEVEL && this._onPreLevelStart) {
@@ -1887,12 +1895,12 @@ export class GameScene extends Phaser.Scene {
         if (this.isDaily) {
           this.scene.start('VillageScene');
         } else if (this.level.id < TOTAL_LEVELS) {
-          this.scene.start('GameScene', { levelIndex: this.levelIndex + 1 });
+          this._requireLifeOrModal(() => this.scene.start('GameScene', { levelIndex: this.levelIndex + 1 }));
         } else {
           this.scene.start('MapScene');
         }
       } else if (this.state === STATE.LOSE) {
-        this.resetLevel();
+        this._requireLifeOrModal(() => this.resetLevel());
       }
     });
     this.input.keyboard.on('keydown-SPACE', () => {
@@ -1901,9 +1909,40 @@ export class GameScene extends Phaser.Scene {
         return;
       }
       if (this.state === STATE.WIN || this.state === STATE.LOSE) {
-        this.resetLevel();
+        this._requireLifeOrModal(() => this.resetLevel());
       }
     });
+  }
+
+  _refreshLivesHud() {
+    if (this.livesPill && typeof this.livesPill.refreshLives === 'function') {
+      this.livesPill.refreshLives();
+    }
+  }
+
+  _consumeLifeIfNeeded() {
+    if (this.lifeChargedThisRun) return;
+    this.lifeChargedThisRun = true;
+    progressStore.loseLife();
+    this._refreshLivesHud();
+  }
+
+  _requireLifeOrModal(action) {
+    if (!progressStore.hasLives()) {
+      openOutOfHeartsModal(this, { returnScene: this.returnScene || 'MapScene' });
+      return;
+    }
+    action();
+  }
+
+  _handleRestartRequest() {
+    if (this.state === STATE.BONUS) return;
+    this.soundMgr.unlock();
+    this.soundMgr.playSelect();
+    if (this.state !== STATE.WIN && this.state !== STATE.LOSE && this.hasSwappedOnce) {
+      this._consumeLifeIfNeeded();
+    }
+    this._requireLifeOrModal(() => this.resetLevel());
   }
 
 
@@ -2872,6 +2911,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
+    this.hasSwappedOnce = true;
     this.soundMgr.playHammerSmash();
     const center = this._cellCenter(row, col);
     this._spawnRing(center.x, center.y, 0xffe066, 1.8);
@@ -3354,6 +3394,7 @@ export class GameScene extends Phaser.Scene {
         this.dailyTimerEvent = null;
       }
       this.state = STATE.LOSE;
+      this._consumeLifeIfNeeded();
       this.soundMgr.playLose();
       this._showEndModal(false);
       return;
@@ -4093,7 +4134,11 @@ export class GameScene extends Phaser.Scene {
           () => this.scene.start('VillageScene')
         )
       );
-      card.add(this._makeModalButton(-90, ch / 2 - 64, 166, 56, 'Replay', false, true, () => this.resetLevel()));
+      card.add(
+        this._makeModalButton(-90, ch / 2 - 64, 166, 56, 'Replay', false, true, () =>
+          this._requireLifeOrModal(() => this.resetLevel())
+        )
+      );
       card.add(
         this._makeModalButton(90, ch / 2 - 64, 166, 56, 'Levels', false, true, () => this.scene.start('MapScene'))
       );
@@ -4108,13 +4153,20 @@ export class GameScene extends Phaser.Scene {
           true,
           true,
           () => {
-            if (hasNext) this.scene.start('GameScene', { levelIndex: this.levelIndex + 1 });
-            else this.scene.start('MapScene');
+            if (hasNext) {
+              this._requireLifeOrModal(() => this.scene.start('GameScene', { levelIndex: this.levelIndex + 1 }));
+            } else {
+              this.scene.start('MapScene');
+            }
           }
         )
       );
       if (canBuildVillage) {
-        card.add(this._makeModalButton(-158, ch / 2 - 64, 136, 56, 'Replay', false, true, () => this.resetLevel()));
+        card.add(
+          this._makeModalButton(-158, ch / 2 - 64, 136, 56, 'Replay', false, true, () =>
+            this._requireLifeOrModal(() => this.resetLevel())
+          )
+        );
         card.add(
           this._makeModalButton(0, ch / 2 - 64, 152, 56, 'Village ★', false, true, () =>
             this.scene.start('VillageScene')
@@ -4124,7 +4176,11 @@ export class GameScene extends Phaser.Scene {
           this._makeModalButton(158, ch / 2 - 64, 136, 56, 'Map', false, true, () => this.scene.start('MapScene'))
         );
       } else {
-        card.add(this._makeModalButton(-90, ch / 2 - 64, 166, 56, 'Replay', false, true, () => this.resetLevel()));
+        card.add(
+          this._makeModalButton(-90, ch / 2 - 64, 166, 56, 'Replay', false, true, () =>
+            this._requireLifeOrModal(() => this.resetLevel())
+          )
+        );
         card.add(
           this._makeModalButton(90, ch / 2 - 64, 166, 56, 'Map', false, true, () => this.scene.start('MapScene'))
         );
@@ -4210,6 +4266,11 @@ export class GameScene extends Phaser.Scene {
 
         // Add 5 moves and resume the level ONLY after server completion succeeds.
         if (this.runId === modalRunId && this.sys && this.sys.isActive()) {
+          if (this.lifeChargedThisRun) {
+            this.lifeChargedThisRun = false;
+            progressStore.refundLife();
+            this._refreshLivesHud();
+          }
           this.movesLeft += 5;
           this._refreshMovesHud(false);
           this._clearModal();
@@ -4226,7 +4287,7 @@ export class GameScene extends Phaser.Scene {
 
       const tryAgainBtn = this._makeModalButton(0, ch / 2 - 134, 290, 64, 'Try Again', true, false, () => {
         if (paymentBusy) return;
-        this.resetLevel();
+        this._requireLifeOrModal(() => this.resetLevel());
       });
       secondaryButtons.push(tryAgainBtn);
       card.add(tryAgainBtn);
@@ -4251,7 +4312,11 @@ export class GameScene extends Phaser.Scene {
         card.add(mapBtn);
       }
     } else if (this.isDaily) {
-      card.add(this._makeModalButton(0, ch / 2 - 134, 290, 68, 'Try Again', true, false, () => this.resetLevel()));
+      card.add(
+        this._makeModalButton(0, ch / 2 - 134, 290, 68, 'Try Again', true, false, () =>
+          this._requireLifeOrModal(() => this.resetLevel())
+        )
+      );
       card.add(
         this._makeModalButton(-90, ch / 2 - 60, 166, 54, 'Village', false, false, () =>
           this.scene.start('VillageScene')
@@ -4261,7 +4326,11 @@ export class GameScene extends Phaser.Scene {
         this._makeModalButton(90, ch / 2 - 60, 166, 54, 'Levels', false, false, () => this.scene.start('MapScene'))
       );
     } else {
-      card.add(this._makeModalButton(0, ch / 2 - 134, 290, 68, 'Try Again', true, false, () => this.resetLevel()));
+      card.add(
+        this._makeModalButton(0, ch / 2 - 134, 290, 68, 'Try Again', true, false, () =>
+          this._requireLifeOrModal(() => this.resetLevel())
+        )
+      );
       card.add(this._makeModalButton(0, ch / 2 - 60, 210, 54, 'Map', false, false, () => this.scene.start('MapScene')));
     }
 

@@ -14,6 +14,40 @@ import {
 
 const STORAGE_KEY = 'jewel_vault_progress_v1';
 
+export const MAX_LIVES = 5;
+export const LIFE_REFILL_MS = 30 * 60 * 1000; // 30 minutes per heart
+export const MAP_CHEST_LEVELS = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+
+const MAP_CHEST_REWARDS_BY_LEVEL = {
+  10: { hammer: 1, shuffle: 0, freeSwap: 0, hearts: 1 },
+  20: { hammer: 0, shuffle: 1, freeSwap: 1, hearts: 1 },
+  30: { hammer: 1, shuffle: 1, freeSwap: 0, hearts: 1 },
+  40: { hammer: 1, shuffle: 0, freeSwap: 1, hearts: 1 },
+  50: { hammer: 1, shuffle: 1, freeSwap: 1, hearts: 1 },
+  60: { hammer: 2, shuffle: 1, freeSwap: 0, hearts: 1 },
+  70: { hammer: 1, shuffle: 2, freeSwap: 1, hearts: 1 },
+  80: { hammer: 2, shuffle: 1, freeSwap: 1, hearts: 1 },
+  90: { hammer: 2, shuffle: 2, freeSwap: 1, hearts: 1 },
+  100: { hammer: 2, shuffle: 2, freeSwap: 2, hearts: 1 },
+};
+
+export function getMapChestRewards(levelId) {
+  const base = MAP_CHEST_REWARDS_BY_LEVEL[levelId] || MAP_CHEST_REWARDS_BY_LEVEL[10];
+  return { ...base };
+}
+
+export function formatLifeCountdown(ms) {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+const DEFAULT_LIVES = {
+  count: MAX_LIVES,
+  nextRefillAt: null,
+};
+
 const DEFAULT_BOOSTERS = {
   hammer: 2,
   shuffle: 2,
@@ -54,6 +88,8 @@ const DEFAULT_STATE = {
     dailyGiftsClaimed: {},
   },
   daily: { ...DEFAULT_DAILY, completedDates: [] },
+  lives: { ...DEFAULT_LIVES },
+  claimedChests: {},
 };
 
 function sanitizeVillageState(rawVillage = {}) {
@@ -124,7 +160,82 @@ export class ProgressStore {
   _load() {
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (!raw) {
+        if (!raw) {
+          return {
+            ...DEFAULT_STATE,
+            starsByLevel: {},
+            bestScoreByLevel: {},
+            boosters: { ...DEFAULT_BOOSTERS },
+            tutorialsSeen: {},
+            village: sanitizeVillageState(),
+            daily: { ...DEFAULT_DAILY, completedDates: [] },
+            lives: { ...DEFAULT_LIVES },
+            claimedChests: {},
+          };
+        }
+        const parsed = JSON.parse(raw);
+        const rawBoosters = parsed.boosters && typeof parsed.boosters === 'object' ? parsed.boosters : null;
+        const boosters = rawBoosters
+          ? {
+              hammer: Math.max(0, Number(rawBoosters.hammer) || 0),
+              shuffle: Math.max(0, Number(rawBoosters.shuffle) || 0),
+              freeSwap: Math.max(0, Number(rawBoosters.freeSwap) || 0),
+            }
+          : { ...DEFAULT_BOOSTERS };
+        const tutorialsSeen =
+          parsed.tutorialsSeen && typeof parsed.tutorialsSeen === 'object'
+            ? { ...parsed.tutorialsSeen }
+            : {};
+
+        const village = sanitizeVillageState(
+          parsed.village && typeof parsed.village === 'object' ? parsed.village : {}
+        );
+
+        const rawDaily = parsed.daily && typeof parsed.daily === 'object' ? parsed.daily : {};
+        const completedDates = Array.isArray(rawDaily.completedDates)
+          ? rawDaily.completedDates.filter((d) => typeof d === 'string').slice(-60)
+          : [];
+        const daily = {
+          streak: Math.max(0, Number(rawDaily.streak) || 0),
+          bestStreak: Math.max(0, Number(rawDaily.bestStreak) || 0),
+          lastCompletedDate: typeof rawDaily.lastCompletedDate === 'string' ? rawDaily.lastCompletedDate : null,
+          completedDates,
+          bonusStars: Math.max(0, Number(rawDaily.bonusStars) || 0),
+        };
+
+        const rawLives = parsed.lives && typeof parsed.lives === 'object' ? parsed.lives : null;
+        const rawCount = rawLives && Number.isFinite(Number(rawLives.count))
+          ? Math.max(0, Math.min(MAX_LIVES, Math.floor(Number(rawLives.count))))
+          : MAX_LIVES;
+        const rawNext =
+          rawLives && typeof rawLives.nextRefillAt === 'number' && Number.isFinite(rawLives.nextRefillAt)
+            ? rawLives.nextRefillAt
+            : null;
+        const lives = {
+          count: rawCount,
+          nextRefillAt: rawCount >= MAX_LIVES ? null : rawNext,
+        };
+
+        const claimedChests = {};
+        if (parsed.claimedChests && typeof parsed.claimedChests === 'object') {
+          Object.entries(parsed.claimedChests).forEach(([k, v]) => {
+            if (v) claimedChests[k] = true;
+          });
+        }
+
+        return {
+          unlockedMax: Math.max(1, Math.min(100, Number(parsed.unlockedMax) || 1)),
+          starsByLevel: parsed.starsByLevel && typeof parsed.starsByLevel === 'object' ? { ...parsed.starsByLevel } : {},
+          bestScoreByLevel:
+            parsed.bestScoreByLevel && typeof parsed.bestScoreByLevel === 'object' ? { ...parsed.bestScoreByLevel } : {},
+          boosters,
+          tutorialsSeen,
+          village,
+          daily,
+          lives,
+          claimedChests,
+        };
+      } catch {
         return {
           ...DEFAULT_STATE,
           starsByLevel: {},
@@ -133,60 +244,11 @@ export class ProgressStore {
           tutorialsSeen: {},
           village: sanitizeVillageState(),
           daily: { ...DEFAULT_DAILY, completedDates: [] },
+          lives: { ...DEFAULT_LIVES },
+          claimedChests: {},
         };
       }
-      const parsed = JSON.parse(raw);
-      const rawBoosters = parsed.boosters && typeof parsed.boosters === 'object' ? parsed.boosters : null;
-      const boosters = rawBoosters
-        ? {
-            hammer: Math.max(0, Number(rawBoosters.hammer) || 0),
-            shuffle: Math.max(0, Number(rawBoosters.shuffle) || 0),
-            freeSwap: Math.max(0, Number(rawBoosters.freeSwap) || 0),
-          }
-        : { ...DEFAULT_BOOSTERS };
-      const tutorialsSeen =
-        parsed.tutorialsSeen && typeof parsed.tutorialsSeen === 'object'
-          ? { ...parsed.tutorialsSeen }
-          : {};
-
-      const village = sanitizeVillageState(
-        parsed.village && typeof parsed.village === 'object' ? parsed.village : {}
-      );
-
-      const rawDaily = parsed.daily && typeof parsed.daily === 'object' ? parsed.daily : {};
-      const completedDates = Array.isArray(rawDaily.completedDates)
-        ? rawDaily.completedDates.filter((d) => typeof d === 'string').slice(-60)
-        : [];
-      const daily = {
-        streak: Math.max(0, Number(rawDaily.streak) || 0),
-        bestStreak: Math.max(0, Number(rawDaily.bestStreak) || 0),
-        lastCompletedDate: typeof rawDaily.lastCompletedDate === 'string' ? rawDaily.lastCompletedDate : null,
-        completedDates,
-        bonusStars: Math.max(0, Number(rawDaily.bonusStars) || 0),
-      };
-
-      return {
-        unlockedMax: Math.max(1, Math.min(100, Number(parsed.unlockedMax) || 1)),
-        starsByLevel: parsed.starsByLevel && typeof parsed.starsByLevel === 'object' ? { ...parsed.starsByLevel } : {},
-        bestScoreByLevel:
-          parsed.bestScoreByLevel && typeof parsed.bestScoreByLevel === 'object' ? { ...parsed.bestScoreByLevel } : {},
-        boosters,
-        tutorialsSeen,
-        village,
-        daily,
-      };
-    } catch {
-      return {
-        ...DEFAULT_STATE,
-        starsByLevel: {},
-        bestScoreByLevel: {},
-        boosters: { ...DEFAULT_BOOSTERS },
-        tutorialsSeen: {},
-        village: sanitizeVillageState(),
-        daily: { ...DEFAULT_DAILY, completedDates: [] },
-      };
     }
-  }
 
   _save() {
     try {
@@ -194,6 +256,177 @@ export class ProgressStore {
     } catch {
       // Ignore storage errors inside restricted environments
     }
+  }
+
+  /* =========================================================
+   * Lives (Hearts) System — timestamp-based offline refill
+   * ======================================================= */
+
+  _syncLives(now = Date.now()) {
+    if (!this.data.lives || typeof this.data.lives !== 'object') {
+      this.data.lives = { ...DEFAULT_LIVES };
+      this._save();
+      return;
+    }
+
+    const lives = this.data.lives;
+    let changed = false;
+
+    if (!Number.isFinite(Number(lives.count))) {
+      lives.count = MAX_LIVES;
+      changed = true;
+    }
+    if (lives.count > MAX_LIVES) {
+      lives.count = MAX_LIVES;
+      changed = true;
+    }
+    if (lives.count < 0) {
+      lives.count = 0;
+      changed = true;
+    }
+
+    if (lives.count >= MAX_LIVES) {
+      if (lives.nextRefillAt !== null) {
+        lives.nextRefillAt = null;
+        changed = true;
+      }
+    } else {
+      if (typeof lives.nextRefillAt !== 'number' || !Number.isFinite(lives.nextRefillAt) || lives.nextRefillAt <= 0) {
+        lives.nextRefillAt = now + LIFE_REFILL_MS;
+        changed = true;
+      } else if (lives.nextRefillAt > now + MAX_LIVES * LIFE_REFILL_MS) {
+        // Guard against clock jumping backwards dramatically
+        lives.nextRefillAt = now + LIFE_REFILL_MS;
+        changed = true;
+      } else if (now >= lives.nextRefillAt) {
+        const gained = Math.floor((now - lives.nextRefillAt) / LIFE_REFILL_MS) + 1;
+        lives.count = Math.min(MAX_LIVES, lives.count + gained);
+        lives.nextRefillAt =
+          lives.count >= MAX_LIVES ? null : lives.nextRefillAt + gained * LIFE_REFILL_MS;
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      this._save();
+    }
+  }
+
+  getLivesState(now = Date.now()) {
+    this._syncLives(now);
+    const { count, nextRefillAt } = this.data.lives;
+    const isFull = count >= MAX_LIVES;
+    const msUntilNext = isFull || !nextRefillAt ? 0 : Math.max(0, nextRefillAt - now);
+    return {
+      count,
+      max: MAX_LIVES,
+      isFull,
+      nextRefillAt,
+      msUntilNext,
+      label: isFull ? 'FULL' : formatLifeCountdown(msUntilNext),
+    };
+  }
+
+  getLivesCount(now = Date.now()) {
+    return this.getLivesState(now).count;
+  }
+
+  hasLives(now = Date.now()) {
+    return this.getLivesCount(now) > 0;
+  }
+
+  loseLife(now = Date.now()) {
+    this._syncLives(now);
+    const lives = this.data.lives;
+    if (lives.count > 0) {
+      const wasFull = lives.count >= MAX_LIVES;
+      lives.count -= 1;
+      if (wasFull || !lives.nextRefillAt) {
+        lives.nextRefillAt = now + LIFE_REFILL_MS;
+      }
+      this._save();
+    }
+    return this.getLivesState(now);
+  }
+
+  refundLife(now = Date.now()) {
+    this._syncLives(now);
+    const lives = this.data.lives;
+    if (lives.count < MAX_LIVES) {
+      lives.count += 1;
+      if (lives.count >= MAX_LIVES) {
+        lives.nextRefillAt = null;
+      }
+      this._save();
+    }
+    return this.getLivesState(now);
+  }
+
+  grantLives(amount = 1, now = Date.now()) {
+    this._syncLives(now);
+    const lives = this.data.lives;
+    const before = lives.count;
+    const add = Math.max(0, Math.floor(Number(amount) || 0));
+    if (add > 0 && lives.count < MAX_LIVES) {
+      lives.count = Math.min(MAX_LIVES, lives.count + add);
+      if (lives.count >= MAX_LIVES) {
+        lives.nextRefillAt = null;
+      }
+      this._save();
+    }
+    return { added: lives.count - before, state: this.getLivesState(now) };
+  }
+
+  /* =========================================================
+   * Map Milestone Chests (Lv 10, 20, ..., 100)
+   * ======================================================= */
+
+  isChestClaimed(levelId) {
+    return Boolean(this.data.claimedChests && this.data.claimedChests[levelId]);
+  }
+
+  isChestUnlocked(levelId) {
+    return this.getStars(levelId) > 0 || this.getUnlockedMax() > levelId;
+  }
+
+  getChestState(levelId) {
+    if (this.isChestClaimed(levelId)) return 'opened';
+    if (this.isChestUnlocked(levelId)) return 'ready';
+    return 'locked';
+  }
+
+  claimMapChest(levelId, now = Date.now()) {
+    if (!MAP_CHEST_LEVELS.includes(levelId)) {
+      return { ok: false, reason: 'invalid_chest' };
+    }
+    if (!this.isChestUnlocked(levelId)) {
+      return { ok: false, reason: 'locked' };
+    }
+    if (this.isChestClaimed(levelId)) {
+      return { ok: false, reason: 'already_claimed' };
+    }
+
+    if (!this.data.claimedChests) this.data.claimedChests = {};
+    this.data.claimedChests[levelId] = true;
+
+    const rewards = getMapChestRewards(levelId);
+    ['hammer', 'shuffle', 'freeSwap'].forEach((bKey) => {
+      const qty = Math.max(0, Number(rewards[bKey]) || 0);
+      if (qty > 0 && bKey in this.data.boosters) {
+        this.data.boosters[bKey] = Math.max(0, (Number(this.data.boosters[bKey]) || 0) + qty);
+      }
+    });
+
+    const heartRes = this.grantLives(rewards.hearts || 1, now);
+    this._save();
+
+    return {
+      ok: true,
+      levelId,
+      rewards,
+      heartAdded: heartRes.added,
+      livesState: heartRes.state,
+    };
   }
 
   getUnlockedMax() {
@@ -564,6 +797,8 @@ export class ProgressStore {
       tutorialsSeen: {},
       village: { ...DEFAULT_VILLAGE, buildings: {} },
       daily: { ...DEFAULT_DAILY, completedDates: [] },
+      lives: { ...DEFAULT_LIVES },
+      claimedChests: {},
     };
     this._save();
   }

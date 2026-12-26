@@ -766,4 +766,57 @@ export function generateMechanicTextures(scene) {
       ctx.lineTo(36, 74);
     }, '#ff9ebb');
   });
+
+  // 15. Lives Heart Icon (glossy ruby heart with dark crimson rim & specular highlight)
+  reg(scene, ASSET_KEYS.heart, 96, 96, (ctx) => {
+    const drawHeartPath = () => {
+      ctx.beginPath();
+      ctx.moveTo(48, 84);
+      ctx.bezierCurveTo(45, 81, 10, 56, 10, 32);
+      ctx.bezierCurveTo(10, 15, 24, 8, 36, 12);
+      ctx.bezierCurveTo(42, 14, 46, 19, 48, 25);
+      ctx.bezierCurveTo(50, 19, 54, 14, 60, 12);
+      ctx.bezierCurveTo(72, 8, 86, 15, 86, 32);
+      ctx.bezierCurveTo(86, 56, 51, 81, 48, 84);
+      ctx.closePath();
+    };
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(40, 4, 10, 0.45)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 4;
+    drawHeartPath();
+    ctx.fillStyle = '#8e0b22';
+    ctx.fill();
+    ctx.restore();
+
+    drawHeartPath();
+    const g = ctx.createRadialGradient(36, 28, 6, 48, 46, 46);
+    g.addColorStop(0, '#ff809a');
+    g.addColorStop(0.28, '#f52047');
+    g.addColorStop(0.75, '#c40c2b');
+    g.addColorStop(1, '#75041a');
+    ctx.fillStyle = g;
+    ctx.fill();
+
+    ctx.strokeStyle = '#520210';
+    ctx.lineWidth = 4.5;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    // Inner soft sheen
+    ctx.save();
+    ctx.translate(29, 28);
+    ctx.rotate(-0.55);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 10, 5.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.fillStyle = 'rgba(255, 232, 240, 0.85)';
+    ctx.beginPath();
+    ctx.arc(23, 41, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  });
 }

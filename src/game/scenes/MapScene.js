@@ -1,14 +1,17 @@
 import Phaser from 'phaser';
 import { ASSET_KEYS, FONTS, GAME_WIDTH, VIEWPORT } from '../config/gameConfig.js';
 import { CHAPTER_INFO, LEVELS, TOTAL_LEVELS } from '../config/levels.js';
-import { progressStore } from '../core/ProgressStore.js';
+import { progressStore, MAP_CHEST_LEVELS } from '../core/ProgressStore.js';
 import { getLocalDateKey } from '../config/dailyConfig.js';
 import { getNextAffordableBuilding } from '../config/villageConfig.js';
 import { openDailyChallengeModal } from '../ui/DailyChallengeModal.js';
+import { createLivesPill, openOutOfHeartsModal } from '../ui/LivesUi.js';
+import { ensureMapChestTextures, openChestRewardModal } from '../ui/ChestRewardModal.js';
 import { soundManager } from '../assets/SoundManager.js';
 import {
   ensureMapSpriteTextures,
   generateMeadowMapChunks,
+  getMeadowChestCoords,
   getMeadowNodeCoords,
   MEADOW_LAYOUT,
 } from '../assets/MeadowMapArt.js';
@@ -40,10 +43,12 @@ export class MapScene extends Phaser.Scene {
     this.chunksLayer = null;
     this.signsLayer = null;
     this.haloLayer = null;
+    this.chestsLayer = null;
     this.nodesLayer = null;
     this.decorLayer = null;
     this.chunkSprites = [];
     this.signEntries = [];
+    this.chestEntries = [];
     this.nodePool = [];
     this.freeSlots = [];
     this.activeNodeMap = new Map();
@@ -71,6 +76,7 @@ export class MapScene extends Phaser.Scene {
     this.villageBadge = null;
     this.dailyBadge = null;
     this.bottomBanner = null;
+    this.livesPill = null;
     this.muteBtn = null;
     this.musicBtn = null;
   }
@@ -82,6 +88,7 @@ export class MapScene extends Phaser.Scene {
     this.levelMeta = [];
     this.chunkSprites = [];
     this.signEntries = [];
+    this.chestEntries = [];
     this.nodePool = [];
     this.freeSlots = [];
     this.activeNodeMap.clear();
@@ -96,6 +103,7 @@ export class MapScene extends Phaser.Scene {
     this.activeChapterIndex = -1;
 
     ensureMapSpriteTextures(this);
+    ensureMapChestTextures(this);
 
     this._buildFixedBackdrop();
     this._buildWorldPath();
@@ -175,12 +183,14 @@ export class MapScene extends Phaser.Scene {
     this.chunksLayer = this.add.container(0, 0);
     this.signsLayer = this.add.container(0, 0);
     this.haloLayer = this.add.container(0, 0);
+    this.chestsLayer = this.add.container(0, 0);
     this.nodesLayer = this.add.container(0, 0);
     this.decorLayer = this.add.container(0, 0);
     this.scrollContainer.add([
       this.chunksLayer,
       this.signsLayer,
       this.haloLayer,
+      this.chestsLayer,
       this.nodesLayer,
       this.decorLayer,
     ]);
@@ -248,15 +258,247 @@ export class MapScene extends Phaser.Scene {
     // 3. Allocate fixed object pool for visible level nodes
     this._initNodePool();
 
-    // 4. Current level halo + waving crown flag (culled & tweens paused off-screen)
+    // 4. Interactive milestone chests beside Levels 10, 20, ..., 100 (culled in _setScrollY)
+    this._buildMilestoneChests();
+
+    // 5. Current level halo + waving crown flag (culled & tweens paused off-screen)
     const curMeta = this.levelMeta[Math.max(0, Math.min(unlockedMax - 1, TOTAL_LEVELS - 1))];
     if (curMeta) {
       this._buildCurrentLevelDecor(curMeta);
     }
 
-    // 5. Summit pennant flag above Level 100 (culled & tween paused off-screen)
+    // 6. Summit pennant flag above Level 100 (culled & tween paused off-screen)
     const topPos = this.nodePositions[TOTAL_LEVELS - 1];
     this._buildSummitFlagDecor(topPos.x + 8, topPos.y - 68);
+  }
+
+  _buildMilestoneChests() {
+    MAP_CHEST_LEVELS.forEach((levelId) => {
+      const pos = getMeadowChestCoords(levelId);
+      const container = this.add.container(pos.x, pos.y).setVisible(false);
+
+      const shadow = this.add.image(0, 22, 'map_chest_shadow').setDisplaySize(84, 24);
+      container.add(shadow);
+
+      const glow = this.add
+        .image(0, -4, ASSET_KEYS.glow)
+        .setDisplaySize(134, 120)
+        .setTint(0xffe164)
+        .setBlendMode('ADD')
+        .setAlpha(0.72)
+        .setVisible(false);
+      container.add(glow);
+
+      const chestImg = this.add.image(0, 0, ASSET_KEYS.mapChest);
+      container.add(chestImg);
+
+      const sparkle = this.add
+        .image(20, -24, ASSET_KEYS.sparkle)
+        .setDisplaySize(24, 24)
+        .setBlendMode('ADD')
+        .setVisible(false);
+      container.add(sparkle);
+
+      const lockBadge = this.add.image(22, 18, ASSET_KEYS.padlock).setDisplaySize(26, 26).setVisible(false);
+      container.add(lockBadge);
+
+      const checkBadge = this.add.image(23, 18, 'map_chest_check').setDisplaySize(28, 28).setVisible(false);
+      container.add(checkBadge);
+
+      const hit = this.add.rectangle(0, 0, 92, 86, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+      const entry = {
+        levelId,
+        x: pos.x,
+        y: pos.y,
+        topY: pos.y - 64,
+        botY: pos.y + 52,
+        container,
+        shadow,
+        glow,
+        chestImg,
+        sparkle,
+        lockBadge,
+        checkBadge,
+        hit,
+        tweens: [],
+        visible: false,
+        pressed: false,
+      };
+
+      hit.on('pointerdown', () => {
+        entry.pressed = true;
+      });
+      hit.on('pointerout', () => {
+        entry.pressed = false;
+      });
+      hit.on('pointerup', (pointer) => {
+        const wasPressed = entry.pressed;
+        entry.pressed = false;
+        if (this.dragMoved || !wasPressed) return;
+        if (pointer.y < this._scrollTopInset() || pointer.y > this._scrollBottomInset()) return;
+        this._handleChestTap(entry);
+      });
+      container.add(hit);
+
+      this._refreshChestVisual(entry);
+      this.chestsLayer.add(container);
+      this.chestEntries.push(entry);
+    });
+  }
+
+  _clearChestTweens(entry) {
+    entry.tweens.forEach((tw) => {
+      if (tw) tw.stop();
+    });
+    entry.tweens = [];
+    this.tweens.killTweensOf(entry.chestImg);
+    this.tweens.killTweensOf(entry.glow);
+    this.tweens.killTweensOf(entry.sparkle);
+  }
+
+  _refreshChestVisual(entry) {
+    this._clearChestTweens(entry);
+    const state = progressStore.getChestState(entry.levelId);
+    entry.state = state;
+    entry.chestImg.setPosition(0, 0).setAngle(0).setAlpha(1).clearTint();
+
+    if (state === 'ready') {
+      entry.chestImg.setTexture(ASSET_KEYS.mapChest).setDisplaySize(80, 70);
+      entry.shadow.setAlpha(1).setDisplaySize(86, 26);
+      entry.glow.setVisible(true).setAlpha(0.62);
+      entry.sparkle.setVisible(true).setAlpha(0.25);
+      entry.lockBadge.setVisible(false);
+      entry.checkBadge.setVisible(false);
+      if (entry.hit.input) entry.hit.input.cursor = 'pointer';
+
+      const baseSX = entry.chestImg.scaleX;
+      const baseSY = entry.chestImg.scaleY;
+
+      const bounceTw = this.tweens.add({
+        targets: entry.chestImg,
+        y: { from: 0, to: -9 },
+        scaleX: { from: baseSX, to: baseSX * 1.07 },
+        scaleY: { from: baseSY, to: baseSY * 1.07 },
+        angle: { from: -3.5, to: 3.5 },
+        duration: 640,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
+        paused: !entry.visible,
+      });
+      const glowTw = this.tweens.add({
+        targets: entry.glow,
+        alpha: { from: 0.45, to: 0.92 },
+        scale: { from: entry.glow.scaleX * 0.9, to: entry.glow.scaleX * 1.14 },
+        duration: 780,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
+        paused: !entry.visible,
+      });
+      const sparkTw = this.tweens.add({
+        targets: entry.sparkle,
+        alpha: { from: 0.08, to: 0.96 },
+        angle: 110,
+        duration: 720,
+        yoyo: true,
+        repeat: -1,
+        repeatDelay: 420,
+        ease: 'Sine.easeInOut',
+        paused: !entry.visible,
+      });
+      entry.tweens.push(bounceTw, glowTw, sparkTw);
+    } else if (state === 'opened') {
+      const openedKey = this.textures.exists('map_chest_opened') ? 'map_chest_opened' : ASSET_KEYS.mapChest;
+      entry.chestImg.setTexture(openedKey).setDisplaySize(68, 60);
+      entry.shadow.setAlpha(0.68).setDisplaySize(76, 22);
+      entry.glow.setVisible(false);
+      entry.sparkle.setVisible(false);
+      entry.lockBadge.setVisible(false);
+      entry.checkBadge.setVisible(true);
+      if (entry.hit.input) entry.hit.input.cursor = 'pointer';
+    } else {
+      const lockedKey = this.textures.exists('map_chest_locked') ? 'map_chest_locked' : ASSET_KEYS.mapChest;
+      entry.chestImg.setTexture(lockedKey).setDisplaySize(72, 63);
+      if (lockedKey === ASSET_KEYS.mapChest) {
+        entry.chestImg.setTint(0x888f96);
+      }
+      entry.shadow.setAlpha(0.62).setDisplaySize(78, 22);
+      entry.glow.setVisible(false);
+      entry.sparkle.setVisible(false);
+      entry.lockBadge.setVisible(true);
+      entry.checkBadge.setVisible(false);
+      if (entry.hit.input) entry.hit.input.cursor = 'default';
+    }
+  }
+
+  _showChestHintBubble(entry, textStr) {
+    const bubble = this.add.container(entry.x, entry.y - 54).setDepth(30);
+    const padX = 14;
+    const t = this.add
+      .text(0, 0, textStr, {
+        fontFamily: FONTS.ui,
+        fontSize: '15px',
+        fontStyle: '800',
+        color: '#fff8e7',
+        stroke: '#3a1e08',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5);
+    const bw = t.width + padX * 2;
+    const bh = 32;
+    const bg = this.add.graphics();
+    bg.fillStyle(0x4a260c, 0.94);
+    bg.fillRoundedRect(-bw / 2, -bh / 2, bw, bh, 12);
+    bg.lineStyle(2, 0xffdfad, 0.78);
+    bg.strokeRoundedRect(-bw / 2, -bh / 2, bw, bh, 12);
+    bubble.add([bg, t]);
+    this.decorLayer.add(bubble);
+    this.tweens.add({
+      targets: bubble,
+      y: entry.y - 78,
+      alpha: { from: 1, to: 0 },
+      delay: 750,
+      duration: 380,
+      ease: 'Sine.easeIn',
+      onComplete: () => bubble.destroy(true),
+    });
+  }
+
+  _handleChestTap(entry) {
+    const state = progressStore.getChestState(entry.levelId);
+    if (state === 'ready') {
+      const claimRes = progressStore.claimMapChest(entry.levelId);
+      if (!claimRes || !claimRes.ok) {
+        this._refreshChestVisual(entry);
+        return;
+      }
+      this.soundMgr.unlock();
+      this.soundMgr.playSelect();
+      openChestRewardModal(this, claimRes, {
+        onOpened: () => {
+          this._refreshChestVisual(entry);
+          this.livesPill?.refreshLives();
+        },
+        onClosed: () => {
+          this.livesPill?.refreshLives();
+        },
+      });
+      return;
+    }
+
+    this.soundMgr.unlock();
+    if (state === 'opened') {
+      this.soundMgr.playSelect();
+      this._showChestHintBubble(entry, 'Claimed ✓');
+      return;
+    }
+
+    this.soundMgr.playInvalid();
+    this.tweens.killTweensOf(entry.container);
+    entry.container.x = entry.x;
+    this.tweens.add({ targets: entry.container, x: entry.x + 6, duration: 45, yoyo: true, repeat: 2 });
+    this._showChestHintBubble(entry, `Clear Level ${entry.levelId}`);
   }
 
   _initNodePool() {
@@ -373,6 +615,13 @@ export class MapScene extends Phaser.Scene {
       this.tweens.killTweensOf(slot.container);
       slot.container.x = meta.x;
       this.tweens.add({ targets: slot.container, x: meta.x + 6, duration: 45, yoyo: true, repeat: 2 });
+      return;
+    }
+
+    if (!progressStore.hasLives()) {
+      this.soundMgr.unlock();
+      this.soundMgr.playInvalid();
+      openOutOfHeartsModal(this);
       return;
     }
 
@@ -688,6 +937,13 @@ export class MapScene extends Phaser.Scene {
         openDailyChallengeModal(this);
       }
     );
+
+    const livesX = Math.round((VIEWPORT.hudLeft + 295 + VIEWPORT.hudRight - 122) / 2);
+    this.livesPill = createLivesPill(this, livesX, row2Y, {
+      width: 138,
+      height: 42,
+      depth: 22,
+    });
   }
 
   _buildBottomBanner() {
@@ -756,6 +1012,10 @@ export class MapScene extends Phaser.Scene {
       bannerPressed = false;
       this.soundMgr.unlock();
       this.soundMgr.playSelect();
+      if (!progressStore.hasLives()) {
+        openOutOfHeartsModal(this);
+        return;
+      }
       this.scene.start('GameScene', { levelIndex: currentLv - 1 });
     });
     hit.on('pointerout', () => {
@@ -974,6 +1234,10 @@ export class MapScene extends Phaser.Scene {
     if (this.muteBtn) this.muteBtn.setPosition(VIEWPORT.hudRight - 48, row2Y);
     if (this.villageBadge) this.villageBadge.setPosition(VIEWPORT.hudLeft + 92, row2Y);
     if (this.dailyBadge) this.dailyBadge.setPosition(VIEWPORT.hudLeft + 230, row2Y);
+    if (this.livesPill) {
+      const livesX = Math.round((VIEWPORT.hudLeft + 295 + VIEWPORT.hudRight - 122) / 2);
+      this.livesPill.setPosition(livesX, row2Y);
+    }
     if (this.bottomBanner) {
       this.bottomBanner.setPosition(VIEWPORT.centerX, VIEWPORT.height - VIEWPORT.safeBottom - 56);
     }
@@ -1017,10 +1281,31 @@ export class MapScene extends Phaser.Scene {
       s.container.setVisible(s.botY >= signTop && s.topY <= signBot);
     }
 
-    // 3. Recycle pooled level nodes to cover only visible levels
+    // 3. Cull interactive milestone chests & pause off-screen bounce/glow tweens
+    const chestTop = viewTop - DECOR_OVERSCAN_PX;
+    const chestBot = viewBot + DECOR_OVERSCAN_PX;
+    for (let i = 0; i < this.chestEntries.length; i += 1) {
+      const ch = this.chestEntries[i];
+      const isVis = ch.botY >= chestTop && ch.topY <= chestBot;
+      if (isVis !== ch.visible) {
+        ch.visible = isVis;
+        ch.container.setVisible(isVis);
+        for (let t = 0; t < ch.tweens.length; t += 1) {
+          const tw = ch.tweens[t];
+          if (!tw) continue;
+          if (isVis) {
+            if (tw.isPaused()) tw.resume();
+          } else if (!tw.isPaused()) {
+            tw.pause();
+          }
+        }
+      }
+    }
+
+    // 4. Recycle pooled level nodes to cover only visible levels
     this._syncVisibleNodes(viewTop - NODE_OVERSCAN_PX, viewBot + NODE_OVERSCAN_PX);
 
-    // 4. Cull animated world decorations & pause off-screen tweens
+    // 5. Cull animated world decorations & pause off-screen tweens
     this._syncDecorVisibility(this.currentDecor, viewTop - DECOR_OVERSCAN_PX, viewBot + DECOR_OVERSCAN_PX);
     this._syncDecorVisibility(this.summitDecor, viewTop - DECOR_OVERSCAN_PX, viewBot + DECOR_OVERSCAN_PX);
 

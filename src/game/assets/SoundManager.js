@@ -748,6 +748,38 @@ export class SoundManager {
     osc.start(t);
     osc.stop(t + 0.16);
   }
+
+  playChestOpen() {
+    if (!this._ready()) return;
+    const t = this.ctx.currentTime;
+
+    // Warm lid pop
+    const pop = this.ctx.createOscillator();
+    const popGain = this.ctx.createGain();
+    pop.type = 'triangle';
+    pop.frequency.setValueAtTime(220, t);
+    pop.frequency.exponentialRampToValueAtTime(520, t + 0.09);
+    popGain.gain.setValueAtTime(0.2, t);
+    popGain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+    pop.connect(popGain).connect(this.ctx.destination);
+    pop.start(t);
+    pop.stop(t + 0.16);
+
+    // Sparkling treasure chord fanfare
+    [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98].forEach((freq, i) => {
+      const st = t + 0.06 + i * 0.055;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = i >= 3 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, st);
+      gain.gain.setValueAtTime(0.001, st);
+      gain.gain.linearRampToValueAtTime(0.11, st + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, st + 0.48);
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(st);
+      osc.stop(st + 0.52);
+    });
+  }
 }
 
 export const soundManager = new SoundManager();
