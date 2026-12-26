@@ -1,0 +1,6 @@
+{
+  "name": "Jewel Vault",
+  "description": "An original mobile portrait match-3 puzzle game with glossy faceted jewels, warm wooden craftsmanship, cascades, and synthesized chimes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

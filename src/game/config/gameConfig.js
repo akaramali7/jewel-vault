@@ -1,0 +1,252 @@
+/**
+ * Shared game configuration, layout metrics, jewel palette, and animation timings.
+ * Keeping all tuning values here makes adding new levels and mechanics effortless.
+ */
+
+export const GAME_WIDTH = 720;
+export const GAME_HEIGHT = 1280;
+
+export const BOARD_CONFIG = {
+  rows: 8,
+  cols: 8,
+  cellSize: 76,
+  framePadding: 26,
+  innerGroove: 8,
+  topMargin: 282,
+  get innerSize() {
+    return this.cols * this.cellSize;
+  },
+  get frameWidth() {
+    return this.innerSize + (this.framePadding + this.innerGroove) * 2;
+  },
+  get frameHeight() {
+    return this.rows * this.cellSize + (this.framePadding + this.innerGroove) * 2;
+  },
+  get frameX() {
+    return Math.round((GAME_WIDTH - this.frameWidth) / 2);
+  },
+  get frameY() {
+    return this.topMargin;
+  },
+  get originX() {
+    return this.frameX + this.framePadding + this.innerGroove;
+  },
+  get originY() {
+    return this.frameY + this.framePadding + this.innerGroove;
+  },
+};
+
+export const ASSET_KEYS = {
+  natureBg: 'nature_sky_bg',
+  oakWood: 'warm_oak_wood',
+  sparkle: 'fx_sparkle',
+  ring: 'fx_ring',
+  glow: 'fx_glow',
+  mote: 'fx_mote',
+  star: 'fx_star',
+  ice1: 'tile_ice_1',
+  ice2: 'tile_ice_2',
+  chest2: 'obs_chest_2',
+  chest1: 'obs_chest_1',
+  heavyChest3: 'obs_heavy_chest_3',
+  heavyChest2: 'obs_heavy_chest_2',
+  heavyChest1: 'obs_heavy_chest_1',
+  crown: 'item_crown',
+  lock: 'tile_lock',
+  stone: 'obs_stone',
+  moss: 'tile_moss',
+  exitArrow: 'icon_exit_arrow',
+  padlock: 'icon_padlock',
+  bombColor: 'bomb_color',
+  beam: 'fx_beam',
+  boosterHammer: 'icon_booster_hammer',
+  boosterShuffle: 'icon_booster_shuffle',
+  boosterSwap: 'icon_booster_swap',
+  gemsSheet: 'gems_sheet',
+  shard: 'fx_shard',
+  levelMapBg: 'level_map_bg',
+};
+
+export const SPECIAL_TYPES = {
+  NONE: 0,
+  LINE_H: 1,
+  LINE_V: 2,
+  AREA: 3,
+  COLOR: 4,
+};
+
+export const BOOSTER_TYPES = {
+  HAMMER: 'hammer',
+  SHUFFLE: 'shuffle',
+  FREE_SWAP: 'freeSwap',
+};
+
+export const ASSET_PATHS = {
+  natureBg: '/src/assets/images/nature_sky_bg_1798239541698.jpg',
+  oakWood: '/src/assets/images/warm_oak_wood_1798239541083.jpg',
+  gemsSheet: '/assets/aistudio/file_00000000672c924688b6c57f5b25e96d_f20632f0.png',
+  levelMapBg: '/assets/aistudio/7bebe27d-534f-46d0-b607-f0ec35512b3f_bf8680ed.jpeg',
+};
+
+/**
+ * Exact 6 faceted gems extracted directly from the user's attached PNG sheet:
+ * Red Ruby, Yellow Square, Orange Diamond, Blue Triangle, Green Emerald, Purple Hexagon.
+ */
+export const JEWEL_TYPES = [
+  {
+    id: 'ruby',
+    name: 'Red Ruby',
+    shape: 'circle',
+    textureKey: 'jewel_ruby',
+    crop: { x: 74, y: 56, w: 412, h: 415 },
+    colorHex: 0xf51946,
+    lightHex: 0xff85aa,
+    midHex: 0xe60e39,
+    deepHex: 0x870419,
+    rimHex: 0x3b020c,
+    fireHex: 0xff3b73,
+    particleHex: 0xff4d7e,
+  },
+  {
+    id: 'yellow',
+    name: 'Yellow Square',
+    shape: 'square',
+    textureKey: 'jewel_yellow',
+    crop: { x: 563, y: 63, w: 411, h: 407 },
+    colorHex: 0xffc800,
+    lightHex: 0xfff580,
+    midHex: 0xe69e00,
+    deepHex: 0x784a00,
+    rimHex: 0x382100,
+    fireHex: 0xffe626,
+    particleHex: 0xffdf33,
+  },
+  {
+    id: 'orange',
+    name: 'Orange Diamond',
+    shape: 'diamond',
+    textureKey: 'jewel_orange',
+    crop: { x: 1050, y: 56, w: 460, h: 417 },
+    colorHex: 0xff6200,
+    lightHex: 0xffc46b,
+    midHex: 0xe64500,
+    deepHex: 0x7d1900,
+    rimHex: 0x380800,
+    fireHex: 0xff8c24,
+    particleHex: 0xff852b,
+  },
+  {
+    id: 'blue',
+    name: 'Blue Triangle',
+    shape: 'triangle',
+    textureKey: 'jewel_blue',
+    crop: { x: 34, y: 543, w: 495, h: 413 },
+    colorHex: 0x0d94ff,
+    lightHex: 0x8ce8ff,
+    midHex: 0x0664d9,
+    deepHex: 0x042678,
+    rimHex: 0x021442,
+    fireHex: 0x26d8ff,
+    particleHex: 0x36cfff,
+  },
+  {
+    id: 'green',
+    name: 'Green Emerald',
+    shape: 'emerald',
+    textureKey: 'jewel_green',
+    crop: { x: 562, y: 540, w: 443, h: 427 },
+    colorHex: 0x16c924,
+    lightHex: 0x8eff9e,
+    midHex: 0x089412,
+    deepHex: 0x033d08,
+    rimHex: 0x012104,
+    fireHex: 0x36ffa2,
+    particleHex: 0x3ef075,
+  },
+  {
+    id: 'purple',
+    name: 'Purple Hexagon',
+    shape: 'hexagon',
+    textureKey: 'jewel_purple',
+    crop: { x: 1053, y: 567, w: 479, h: 389 },
+    colorHex: 0xcc22ff,
+    lightHex: 0xf799ff,
+    midHex: 0xa00de0,
+    deepHex: 0x4b0375,
+    rimHex: 0x25013d,
+    fireHex: 0xe64cff,
+    particleHex: 0xe05cff,
+  },
+];
+
+export const TIMINGS = {
+  swapMs: 120,
+  bounceBackMs: 120,
+  popMs: 112,
+  fallPerCellMs: 36,
+  fallMinMs: 112,
+  fallMaxMs: 285,
+  fallStaggerMs: 6,
+  cascadePauseMs: 0,
+  hintDelayMs: 5200,
+  shuffleMs: 290,
+  swipeThresholdPx: 16,
+};
+
+export const SCORING = {
+  basePerTile3: 20,
+  basePerTile4: 40,
+  basePerTile5Plus: 55,
+  moveBonusPoints: 200,
+  comboMultiplier(comboStep) {
+    return 1 + Math.max(0, comboStep - 1) * 0.5;
+  },
+};
+
+/**
+ * Centralized special-gem & color-count tuning.
+ * Adjust these values to tune how often 4/5-match opportunities appear,
+ * when the 6th gem color unlocks, and how level targets scale to compensate.
+ */
+export const SPAWN_TUNING = {
+  // Use 5 colors through level 20, then 6 colors for harder levels.
+  earlyLevelMax: 20,
+  earlyJewelCount: 5,
+  standardJewelCount: 6,
+
+  // Moderate refill bias (15-20%) toward colors that can form 4/5-match or L/T swaps.
+  specialRefillBiasChance: 0.18,
+  // Decay bias across cascades so chains stay exciting without running forever.
+  cascadeBiasDecay: 0.55,
+  maxBiasedCascadeDepth: 2,
+  // Above this cascade depth, avoid spawning immediate auto-matches when possible.
+  antiEndlessCascadeDepth: 5,
+
+  // Target & move adjustments so 5-color early levels and extra specials stay well-paced.
+  earlyScoreFactor: 1.08,
+  earlyCollectFactor: 1.12,
+  earlyMoveTrim: 1,
+  earlyScorePerMove: 260,
+  lateScoreFactor: 1.02,
+  lateCollectFactor: 1.04,
+  lateScorePerMove: 220,
+  // Fair, rewarding 2- and 3-star thresholds (3 stars achievable with smart combos/specials).
+  star2Multiplier: 1.24,
+  star3Multiplier: 1.50,
+};
+
+export const FONTS = {
+  display: '"Fraunces", Georgia, serif',
+  ui: '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif',
+};
+
+const envSandbox =
+  typeof import.meta !== 'undefined' && import.meta.env
+    ? import.meta.env.VITE_PI_SANDBOX
+    : undefined;
+
+export const PI_CONFIG = {
+  version: '2.0',
+  sandbox: String(envSandbox ?? 'true').toLowerCase() !== 'false',
+};
+
