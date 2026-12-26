@@ -118,6 +118,7 @@ export class VillageScene extends Phaser.Scene {
 
   _buildBackdrop() {
     this.bgImage = this.add.image(VIEWPORT.centerX, VIEWPORT.centerY, this.village.backdropKey).setDepth(0);
+    fitCoverSprite(this.bgImage, VIEWPORT.width, VIEWPORT.height, 1.02);
     this._rebuildMotes();
   }
 

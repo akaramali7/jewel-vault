@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Terms of Service — Jewel Vault</title>
+    <meta
+      name="description"
+      content="Terms of Service for Jewel Vault, covering gameplay, virtual items, optional Pi sign-in and payments, local saved progress, and support contact."
+    />
+    <style>
+      :root {
+        --bg: #f6eedc;
+        --card: #fffaf0;
+        --ink: #342111;
+        --muted: #6e5238;
+        --accent: #187a3d;
+        --accent-dark: #0d4b24;
+        --border: #d8c29b;
+        --callout: #f3e8d2;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 28px 16px 52px;
+        font-family: "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: var(--ink);
+        background: linear-gradient(180deg, #d7edf8 0%, var(--bg) 36%, #ede0c3 100%);
+        line-height: 1.65;
+        min-height: 100vh;
+      }
+      .wrap {
+        max-width: 740px;
+        margin: 0 auto;
+        background: var(--card);
+        border: 2px solid var(--border);
+        border-radius: 20px;
+        padding: 30px 26px 36px;
+        box-shadow: 0 12px 32px rgba(52, 33, 17, 0.12);
+      }
+      .nav-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px 18px;
+        margin: 0 0 18px;
+        padding-bottom: 14px;
+        border-bottom: 1px solid #e7d7b8;
+        font-size: 14px;
+        font-weight: 700;
+      }
+      .nav-links a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      .nav-links a:hover {
+        text-decoration: underline;
+      }
+      .nav-links .current {
+        color: var(--muted);
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-family: "Fraunces", Georgia, serif;
+        font-size: 32px;
+        line-height: 1.2;
+        color: #4a2a0e;
+      }
+      .updated {
+        margin: 0 0 22px;
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--muted);
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      h2 {
+        margin: 26px 0 8px;
+        font-size: 18px;
+        color: #165e32;
+      }
+      p,
+      li {
+        font-size: 15px;
+        color: var(--ink);
+        margin: 0 0 10px;
+      }
+      ul {
+        padding-left: 22px;
+        margin: 6px 0 14px;
+      }
+      code {
+        background: #efe3ca;
+        padding: 1px 5px;
+        border-radius: 5px;
+        font-size: 0.92em;
+      }
+      a {
+        color: var(--accent);
+        font-weight: 600;
+      }
+      .callout {
+        margin: 14px 0 18px;
+        padding: 14px 16px;
+        border-radius: 12px;
+        background: var(--callout);
+        border: 1px solid var(--border);
+        font-size: 14.5px;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-top: 26px;
+        padding-top: 18px;
+        border-top: 1px solid #e7d7b8;
+      }
+      .btn {
+        display: inline-block;
+        padding: 10px 20px;
+        border-radius: 12px;
+        background: var(--accent);
+        color: #ffffff;
+        font-weight: 700;
+        font-size: 14px;
+        text-decoration: none;
+        box-shadow: 0 4px 0 var(--accent-dark);
+      }
+      .btn.secondary {
+        background: #9a6131;
+        box-shadow: 0 4px 0 #5a3415;
+      }
+      .btn:hover {
+        filter: brightness(1.06);
+      }
+      @media (max-width: 520px) {
+        .wrap {
+          padding: 22px 18px 28px;
+        }
+        h1 {
+          font-size: 27px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <article class="wrap">
+      <nav class="nav-links" aria-label="Legal navigation">
+        <a href="/privacy.html">Privacy Policy</a>
+        <span class="current">Terms of Service</span>
+        <a href="/">Play Jewel Vault</a>
+      </nav>
+
+      <h1>Jewel Vault Terms of Service</h1>
+      <p class="updated">Last updated: December 26, 2026</p>
+
+      <p>
+        Welcome to Jewel Vault. By accessing or playing Jewel Vault (in the Pi Browser or
+        any web browser), you agree to these Terms of Service and our
+        <a href="/privacy.html">Privacy Policy</a>. If you do not agree, please stop using
+        the game.
+      </p>
+
+      <h2>1. About Jewel Vault</h2>
+      <p>
+        Jewel Vault is a casual match-3 puzzle game featuring 100 levels across 10
+        chapters, a 5-heart lives system that refills one heart every 30 minutes, daily
+        challenges and streaks, village restoration using earned stars, milestone chests
+        after every 10 levels, and in-game boosters (Hammer, Shuffle, and Free Swap).
+      </p>
+
+      <h2>2. Guest Play &amp; Optional Pi Sign-In</h2>
+      <p>
+        You may play Jewel Vault as a guest without signing in. If you play inside the Pi
+        Browser and choose to sign in with your Pi account, the game requests the
+        <code>username</code> and <code>payments</code> scopes through the official Pi
+        Network SDK. Returning signed-in users may be automatically re-authenticated when
+        launching the game in Pi Browser.
+      </p>
+      <p>
+        You are responsible for maintaining the security of your Pi account and device.
+        Your use of Pi Browser and Pi Network services is also governed by Pi Network's
+        own Terms of Service.
+      </p>
+
+      <h2>3. Optional Pi Payments (+5 Moves)</h2>
+      <p>
+        When you run out of moves on a non-timed level, Jewel Vault offers an optional
+        in-game purchase of <strong>+5 Moves for 0.1 Pi</strong>:
+      </p>
+      <ul>
+        <li>
+          Payments are processed through the official Pi Network SDK and verified by our
+          backend endpoints (<code>/api/approve</code> and <code>/api/complete</code>).
+        </li>
+        <li>
+          The +5 Moves are added to your current level (and the heart lost on that attempt
+          is refunded) <strong>only after</strong> server-side completion succeeds.
+        </li>
+        <li>
+          When sandbox mode is enabled, payments operate on the Pi Testnet and do not
+          involve Mainnet Pi.
+        </li>
+        <li>
+          Once a digital consumable purchase is completed and the extra moves are delivered,
+          the transaction is final and non-refundable except where required by applicable
+          law or in the case of a verified technical failure.
+        </li>
+      </ul>
+      <div class="callout">
+        <strong>Payment issues?</strong> If a Pi payment is interrupted or you did not
+        receive your +5 Moves after completion, please email
+        <a href="mailto:akramali200613@gmail.com">akramali200613@gmail.com</a> with your
+        Pi username, approximate date/time, and payment identifier so we can investigate.
+      </div>
+
+      <h2>4. Virtual Items &amp; In-Game Progress</h2>
+      <p>
+        Stars, village buildings, crowns, milestone chests, boosters, hearts (lives), and
+        extra moves are virtual in-game items provided solely for entertainment inside Jewel
+        Vault. They have no real-world monetary value and cannot be exchanged, sold,
+        transferred, or redeemed for cash, Pi, or other currencies.
+      </p>
+
+      <h2>5. Local Saved Progress &amp; Data Loss</h2>
+      <p>
+        Jewel Vault stores your progress locally on your device using browser
+        <code>localStorage</code>. We do not maintain a cloud backup or cross-device sync
+        for your levels, stars, village progress, streaks, boosters, hearts, or claimed
+        chests. Clearing browser data, switching devices, using private browsing, or
+        uninstalling your browser may permanently erase your saved progress.
+      </p>
+
+      <h2>6. Acceptable Use</h2>
+      <p>You agree not to:</p>
+      <ul>
+        <li>Interfere with, exploit, or attempt to bypass our payment API endpoints.</li>
+        <li>Use automated scripts, bots, or abusive tools against the service.</li>
+        <li>Misuse Jewel Vault or attempt to disrupt the experience of other players.</li>
+      </ul>
+
+      <h2>7. Updates &amp; Availability</h2>
+      <p>
+        We may update, rebalance, modify, or discontinue features of Jewel Vault (such as
+        level tuning, star thresholds, rewards, or pricing) at any time without prior
+        notice. We do not guarantee uninterrupted or error-free availability of the game
+        or third-party services such as Pi Network.
+      </p>
+
+      <h2>8. Disclaimer &amp; Limitation of Liability</h2>
+      <p>
+        Jewel Vault is provided on an "as is" and "as available" basis without warranties
+        of any kind, express or implied. To the fullest extent permitted by law, the
+        developer of Jewel Vault shall not be liable for any indirect, incidental, or
+        consequential damages, including loss of locally saved game progress, arising from
+        your use of or inability to use the game.
+      </p>
+
+      <h2>9. Changes to These Terms</h2>
+      <p>
+        We may revise these Terms of Service from time to time. The "Last updated" date at
+        the top of this page reflects the most recent version. Continuing to play Jewel
+        Vault after changes are posted constitutes your acceptance of the updated terms.
+      </p>
+
+      <h2>10. Contact</h2>
+      <p>
+        For questions, feedback, or support regarding these Terms of Service, please
+        contact us at:
+        <a href="mailto:akramali200613@gmail.com">akramali200613@gmail.com</a>.
+      </p>
+
+      <div class="actions">
+        <a class="btn" href="/">Back to Jewel Vault</a>
+        <a class="btn secondary" href="/privacy.html">Read Privacy Policy</a>
+      </div>
+    </article>
+  </body>
+</html>

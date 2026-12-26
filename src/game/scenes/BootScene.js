@@ -17,9 +17,11 @@ export class BootScene extends Phaser.Scene {
   preload() {
     const bgG = this.add.graphics().setDepth(0);
     const redrawBg = () => {
+      const bw = Math.max(VIEWPORT.width, this.scale?.width || 0);
+      const bh = Math.max(VIEWPORT.height, this.scale?.height || 0);
       bgG.clear();
       bgG.fillGradientStyle(0x52b2f2, 0x52b2f2, 0x629e42, 0x629e42, 1);
-      bgG.fillRect(0, 0, VIEWPORT.width, VIEWPORT.height);
+      bgG.fillRect(0, 0, bw, bh);
     };
     redrawBg();
 

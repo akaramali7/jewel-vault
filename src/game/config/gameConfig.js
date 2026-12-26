@@ -74,11 +74,16 @@ export function computeViewportSize(containerEl) {
 
 export function fitCoverSprite(sprite, w = VIEWPORT.width, h = VIEWPORT.height, padFactor = 1.02) {
   if (!sprite) return;
-  const texW = (sprite.frame && sprite.frame.realWidth) || sprite.width || 1;
-  const texH = (sprite.frame && sprite.frame.realHeight) || sprite.height || 1;
+  const sc = sprite.scene && sprite.scene.scale;
+  const cam = sprite.scene && sprite.scene.cameras && sprite.scene.cameras.main;
+  const coverW = Math.max(w || 0, (sc && sc.width) || 0, (cam && cam.width) || 0, VIEWPORT.width || 0, 1);
+  const coverH = Math.max(h || 0, (sc && sc.height) || 0, (cam && cam.height) || 0, VIEWPORT.height || 0, 1);
+  const src = sprite.texture && typeof sprite.texture.getSourceImage === 'function' ? sprite.texture.getSourceImage() : null;
+  const texW = (sprite.frame && sprite.frame.realWidth) || (src && src.width) || sprite.width || 1;
+  const texH = (sprite.frame && sprite.frame.realHeight) || (src && src.height) || sprite.height || 1;
   sprite.setOrigin(0.5);
-  sprite.setPosition(Math.round(w / 2), Math.round(h / 2));
-  sprite.setScale(Math.max(w / texW, h / texH) * padFactor);
+  sprite.setPosition(Math.round(coverW / 2), Math.round(coverH / 2));
+  sprite.setScale(Math.max(coverW / texW, coverH / texH) * padFactor);
 }
 
 export const BOARD_CONFIG = {

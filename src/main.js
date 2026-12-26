@@ -25,7 +25,7 @@ const config = {
   parent: 'game-stage',
   width: VIEWPORT.width,
   height: VIEWPORT.height,
-  backgroundColor: '#235e3b',
+  transparent: true,
   scale: {
     mode: Phaser.Scale.FIT,
     autoCenter: Phaser.Scale.NO_CENTER,

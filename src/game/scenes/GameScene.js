@@ -1070,10 +1070,10 @@ export class GameScene extends Phaser.Scene {
   }
 
   _layout() {
-    const w = VIEWPORT.width;
-    const h = VIEWPORT.height;
-    const cx = VIEWPORT.centerX;
-    const cy = VIEWPORT.centerY;
+    const w = Math.max(VIEWPORT.width, this.scale?.width || 0);
+    const h = Math.max(VIEWPORT.height, this.scale?.height || 0);
+    const cx = Math.round(w / 2);
+    const cy = Math.round(h / 2);
 
     if (this.bgImage) {
       fitCoverSprite(this.bgImage, w, h, 1.02);

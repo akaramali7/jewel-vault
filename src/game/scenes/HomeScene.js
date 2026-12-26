@@ -79,6 +79,7 @@ export class HomeScene extends Phaser.Scene {
 
   _buildBackdrop() {
     this.bgImage = this.add.image(VIEWPORT.centerX, VIEWPORT.centerY, ASSET_KEYS.natureBg).setDepth(0);
+    fitCoverSprite(this.bgImage, VIEWPORT.width, VIEWPORT.height, 1.02);
     this.scrim = this.add.graphics().setDepth(0.5);
 
     this.bloom = this.add
@@ -526,10 +527,10 @@ export class HomeScene extends Phaser.Scene {
   }
 
   _layout() {
-    if (!this.sys || !this.sys.isActive()) return;
-    const w = VIEWPORT.width;
-    const h = VIEWPORT.height;
-    const cx = VIEWPORT.centerX;
+    if (!this.sys || !this.sys.settings || this.sys.settings.status >= Phaser.Scenes.SHUTDOWN) return;
+    const w = Math.max(VIEWPORT.width, this.scale?.width || 0);
+    const h = Math.max(VIEWPORT.height, this.scale?.height || 0);
+    const cx = Math.round(w / 2);
 
     fitCoverSprite(this.bgImage, w, h, 1.02);
 

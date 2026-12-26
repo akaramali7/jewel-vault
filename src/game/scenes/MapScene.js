@@ -169,9 +169,11 @@ export class MapScene extends Phaser.Scene {
   }
 
   _buildFixedBackdrop() {
+    const w = Math.max(VIEWPORT.width, this.scale?.width || 0);
+    const h = Math.max(VIEWPORT.height, this.scale?.height || 0);
     this.backdropImg = this.add
-      .image(VIEWPORT.centerX, VIEWPORT.centerY, 'map_backdrop_grad')
-      .setDisplaySize(VIEWPORT.width, VIEWPORT.height)
+      .image(Math.round(w / 2), Math.round(h / 2), 'map_backdrop_grad')
+      .setDisplaySize(w, h)
       .setDepth(0);
   }
 
@@ -1218,8 +1220,10 @@ export class MapScene extends Phaser.Scene {
     this.minScrollY = Math.min(0, -(WORLD_HEIGHT - VIEWPORT.height));
 
     if (this.backdropImg) {
-      this.backdropImg.setPosition(VIEWPORT.centerX, VIEWPORT.centerY);
-      this.backdropImg.setDisplaySize(VIEWPORT.width, VIEWPORT.height);
+      const bw = Math.max(VIEWPORT.width, this.scale?.width || 0);
+      const bh = Math.max(VIEWPORT.height, this.scale?.height || 0);
+      this.backdropImg.setPosition(Math.round(bw / 2), Math.round(bh / 2));
+      this.backdropImg.setDisplaySize(bw, bh);
     }
 
     const row1Y = VIEWPORT.safeTop + 56;
