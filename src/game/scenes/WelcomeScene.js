@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { ASSET_KEYS, FONTS, GAME_HEIGHT, GAME_WIDTH } from '../config/gameConfig.js';
+import { ASSET_KEYS, FONTS, VIEWPORT } from '../config/gameConfig.js';
 import { soundManager } from '../assets/SoundManager.js';
 import { piAuth } from '../core/PiAuth.js';
 import { openPrivacyPolicyModal } from '../ui/PrivacyModal.js';
@@ -13,9 +13,19 @@ export class WelcomeScene extends Phaser.Scene {
   constructor() {
     super('WelcomeScene');
     this.soundMgr = soundManager;
+    this.bgImage = null;
+    this.scrim = null;
+    this.bloom = null;
+    this.motes = null;
+    this.heroGroup = null;
+    this.logoGroup = null;
+    this.maskShape = null;
+    this.shine = null;
+    this.shineTween = null;
     this.piButton = null;
     this.piButtonLabel = null;
     this.errorText = null;
+    this.privacyGroup = null;
     this.unsubscribePi = null;
     this.navigated = false;
   }
@@ -35,6 +45,7 @@ export class WelcomeScene extends Phaser.Scene {
     this._buildLogo();
     this._buildAuthControls();
     this._buildPrivacyLink();
+    this._layout();
 
     this.input.once('pointerdown', () => {
       this.soundMgr.unlock();
@@ -50,7 +61,11 @@ export class WelcomeScene extends Phaser.Scene {
     });
     this._refreshUi(piAuth.getState());
 
+    this._onResize = () => this._layout();
+    this.scale.on(Phaser.Scale.Events.RESIZE, this._onResize);
+
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.scale.off(Phaser.Scale.Events.RESIZE, this._onResize);
       if (this.unsubscribePi) {
         this.unsubscribePi();
         this.unsubscribePi = null;
@@ -59,22 +74,18 @@ export class WelcomeScene extends Phaser.Scene {
   }
 
   _buildBackdrop() {
-    const bg = this.add.image(GAME_WIDTH / 2, GAME_HEIGHT / 2, ASSET_KEYS.natureBg).setDepth(0);
-    bg.setScale(Math.max(GAME_WIDTH / bg.width, GAME_HEIGHT / bg.height));
+    this.bgImage = this.add.image(VIEWPORT.centerX, VIEWPORT.centerY, ASSET_KEYS.natureBg).setDepth(0);
+    this.scrim = this.add.graphics().setDepth(0.5);
 
-    const scrim = this.add.graphics().setDepth(0.5);
-    scrim.fillGradientStyle(0x183f5e, 0x183f5e, 0x102819, 0x102819, 0.24, 0.24, 0.38, 0.38);
-    scrim.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
-
-    const bloom = this.add
-      .image(GAME_WIDTH / 2, 390, ASSET_KEYS.glow)
+    this.bloom = this.add
+      .image(VIEWPORT.centerX, 390, ASSET_KEYS.glow)
       .setScale(4.8)
       .setTint(0xfff1bf)
       .setAlpha(0.32)
       .setBlendMode('ADD')
       .setDepth(0.8);
     this.tweens.add({
-      targets: bloom,
+      targets: this.bloom,
       scale: { from: 4.5, to: 5.2 },
       alpha: { from: 0.26, to: 0.42 },
       duration: 2800,
@@ -82,11 +93,17 @@ export class WelcomeScene extends Phaser.Scene {
       repeat: -1,
       ease: 'Sine.easeInOut',
     });
+  }
 
-    this.add
+  _rebuildMotes() {
+    if (this.motes) {
+      this.motes.destroy();
+      this.motes = null;
+    }
+    this.motes = this.add
       .particles(0, 0, ASSET_KEYS.mote, {
-        x: { min: 16, max: GAME_WIDTH - 16 },
-        y: { min: 40, max: GAME_HEIGHT - 20 },
+        x: { min: 16, max: Math.max(40, VIEWPORT.width - 16) },
+        y: { min: 40, max: Math.max(80, VIEWPORT.height - 20) },
         speedX: { min: -10, max: 12 },
         speedY: { min: -22, max: -8 },
         scale: { start: 0.22, end: 0.58 },
@@ -100,8 +117,9 @@ export class WelcomeScene extends Phaser.Scene {
   }
 
   _buildLogo() {
-    const logoY = 396;
-    const logoGroup = this.add.container(GAME_WIDTH / 2, logoY).setDepth(5);
+    this.heroGroup = this.add.container(VIEWPORT.centerX, 550).setDepth(5);
+    this.logoGroup = this.add.container(0, -154);
+    this.heroGroup.add(this.logoGroup);
 
     const crownGlow = this.add
       .image(0, -142, ASSET_KEYS.glow)
@@ -109,10 +127,10 @@ export class WelcomeScene extends Phaser.Scene {
       .setTint(0xffe680)
       .setAlpha(0.54)
       .setBlendMode('ADD');
-    logoGroup.add(crownGlow);
+    this.logoGroup.add(crownGlow);
 
     const crown = this.add.image(0, -148, ASSET_KEYS.crown).setDisplaySize(112, 112);
-    logoGroup.add(crown);
+    this.logoGroup.add(crown);
     this.tweens.add({
       targets: [crown, crownGlow],
       y: '-=10',
@@ -137,22 +155,14 @@ export class WelcomeScene extends Phaser.Scene {
     plaque.strokeRoundedRect(-pw / 2 + 6, -ph / 2 + 6, pw - 12, ph - 12, 28);
     plaque.lineStyle(2, 0xfff5cf, 0.72);
     plaque.strokeRoundedRect(-pw / 2 + 14, -ph / 2 + 14, pw - 28, ph - 28, 22);
-    logoGroup.add(plaque);
+    this.logoGroup.add(plaque);
 
-    const maskShape = this.make.graphics({ x: 0, y: 0, add: false });
-    maskShape.fillStyle(0xffffff);
-    maskShape.fillRoundedRect(
-      GAME_WIDTH / 2 - pw / 2 + 12,
-      logoY - ph / 2 + 12,
-      pw - 24,
-      ph - 24,
-      24
-    );
-    const shineMask = maskShape.createGeometryMask();
+    this.maskShape = this.make.graphics({ x: 0, y: 0, add: false });
+    const shineMask = this.maskShape.createGeometryMask();
 
-    const shine = this.add.graphics().setBlendMode('ADD').setDepth(6);
-    shine.fillStyle(0xfff4c4, 0.24);
-    shine.fillPoints(
+    this.shine = this.add.graphics().setBlendMode('ADD').setDepth(6);
+    this.shine.fillStyle(0xfff4c4, 0.24);
+    this.shine.fillPoints(
       [
         { x: -70, y: -ph },
         { x: -12, y: -ph },
@@ -161,16 +171,7 @@ export class WelcomeScene extends Phaser.Scene {
       ],
       true
     );
-    shine.setPosition(GAME_WIDTH / 2 - pw * 0.75, logoY);
-    shine.setMask(shineMask);
-    this.tweens.add({
-      targets: shine,
-      x: GAME_WIDTH / 2 + pw * 0.78,
-      duration: 1150,
-      repeat: -1,
-      repeatDelay: 2900,
-      ease: 'Sine.easeInOut',
-    });
+    this.shine.setMask(shineMask);
 
     const titleMain = this.add
       .text(0, -14, 'Jewel Vault', {
@@ -183,7 +184,7 @@ export class WelcomeScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
     titleMain.setShadow(0, 7, 'rgba(32,14,4,0.58)', 8, true, true);
-    logoGroup.add(titleMain);
+    this.logoGroup.add(titleMain);
 
     const subtitle = this.add
       .text(0, 50, '100 Levels · Forest Island Adventure', {
@@ -195,10 +196,10 @@ export class WelcomeScene extends Phaser.Scene {
         strokeThickness: 5,
       })
       .setOrigin(0.5);
-    logoGroup.add(subtitle);
+    this.logoGroup.add(subtitle);
 
     this.tweens.add({
-      targets: logoGroup,
+      targets: this.logoGroup,
       scale: { from: 0.985, to: 1.025 },
       duration: 1800,
       yoyo: true,
@@ -208,11 +209,12 @@ export class WelcomeScene extends Phaser.Scene {
   }
 
   _buildAuthControls() {
-    const btnY = 708;
+    const btnY = 158;
     const bw = 376;
     const bh = 86;
 
-    this.piButton = this.add.container(GAME_WIDTH / 2, btnY).setDepth(6);
+    this.piButton = this.add.container(0, btnY);
+    this.heroGroup.add(this.piButton);
 
     const aura = this.add
       .image(0, 0, ASSET_KEYS.glow)
@@ -282,9 +284,8 @@ export class WelcomeScene extends Phaser.Scene {
     });
     this.piButton.add(hit);
 
-    // Inline error notice (hidden until an auth attempt reports an error)
     this.errorText = this.add
-      .text(GAME_WIDTH / 2, btnY + 72, '', {
+      .text(0, btnY + 72, '', {
         fontFamily: FONTS.ui,
         fontSize: '15.5px',
         fontStyle: '700',
@@ -295,13 +296,12 @@ export class WelcomeScene extends Phaser.Scene {
         wordWrap: { width: 520 },
       })
       .setOrigin(0.5)
-      .setDepth(6)
       .setVisible(false);
+    this.heroGroup.add(this.errorText);
 
-    // Smaller "Play as Guest" link cleanly below the primary Pi button
     const guestY = btnY + 128;
     const guestLink = this.add
-      .text(GAME_WIDTH / 2, guestY, 'Play as Guest', {
+      .text(0, guestY, 'Play as Guest', {
         fontFamily: FONTS.ui,
         fontSize: '23px',
         fontStyle: '800',
@@ -310,20 +310,16 @@ export class WelcomeScene extends Phaser.Scene {
         strokeThickness: 5,
       })
       .setOrigin(0.5)
-      .setDepth(6)
       .setInteractive({ useHandCursor: true });
+    this.heroGroup.add(guestLink);
 
-    const underline = this.add.graphics().setDepth(6);
+    const underline = this.add.graphics();
+    this.heroGroup.add(underline);
     const drawGuestUnderline = (color, alpha) => {
       underline.clear();
       underline.lineStyle(2.5, color, alpha);
       const halfW = guestLink.width / 2;
-      underline.lineBetween(
-        GAME_WIDTH / 2 - halfW,
-        guestY + 16,
-        GAME_WIDTH / 2 + halfW,
-        guestY + 16
-      );
+      underline.lineBetween(-halfW, guestY + 16, halfW, guestY + 16);
     };
     drawGuestUnderline(0xfff8e2, 0.85);
 
@@ -359,9 +355,9 @@ export class WelcomeScene extends Phaser.Scene {
   }
 
   _buildPrivacyLink() {
-    const linkY = GAME_HEIGHT - 56;
+    this.privacyGroup = this.add.container(VIEWPORT.centerX, VIEWPORT.height - 54).setDepth(6);
     const privacyLink = this.add
-      .text(GAME_WIDTH / 2, linkY, 'Privacy Policy', {
+      .text(0, 0, 'Privacy Policy', {
         fontFamily: FONTS.ui,
         fontSize: '18px',
         fontStyle: '700',
@@ -370,20 +366,16 @@ export class WelcomeScene extends Phaser.Scene {
         strokeThickness: 4,
       })
       .setOrigin(0.5)
-      .setDepth(6)
       .setInteractive({ useHandCursor: true });
+    this.privacyGroup.add(privacyLink);
 
-    const underline = this.add.graphics().setDepth(6);
+    const underline = this.add.graphics();
+    this.privacyGroup.add(underline);
     const drawUnderline = (alpha) => {
       underline.clear();
       underline.lineStyle(2, 0xfff6de, alpha);
       const halfW = privacyLink.width / 2;
-      underline.lineBetween(
-        GAME_WIDTH / 2 - halfW,
-        linkY + 13,
-        GAME_WIDTH / 2 + halfW,
-        linkY + 13
-      );
+      underline.lineBetween(-halfW, 13, halfW, 13);
     };
     drawUnderline(0.8);
 
@@ -400,5 +392,63 @@ export class WelcomeScene extends Phaser.Scene {
       this.soundMgr.playSelect();
       openPrivacyPolicyModal();
     });
+  }
+
+  _layout() {
+    if (!this.sys || !this.sys.isActive()) return;
+    const w = VIEWPORT.width;
+    const h = VIEWPORT.height;
+    const cx = VIEWPORT.centerX;
+    const cy = VIEWPORT.centerY;
+
+    if (this.bgImage) {
+      this.bgImage.setPosition(cx, cy);
+      this.bgImage.setScale(Math.max(w / this.bgImage.width, h / this.bgImage.height));
+    }
+
+    if (this.scrim) {
+      this.scrim.clear();
+      this.scrim.fillGradientStyle(0x183f5e, 0x183f5e, 0x102819, 0x102819, 0.24, 0.24, 0.38, 0.38);
+      this.scrim.fillRect(0, 0, w, h);
+    }
+
+    const heroY = Math.round(Math.max(410, Math.min(h - 380, cy - 34)));
+    if (this.heroGroup) {
+      this.heroGroup.setPosition(cx, heroY);
+    }
+
+    const logoWorldY = heroY - 154;
+    if (this.bloom) {
+      this.bloom.setPosition(cx, logoWorldY);
+    }
+
+    const pw = 560;
+    const ph = 186;
+    if (this.maskShape) {
+      this.maskShape.clear();
+      this.maskShape.fillStyle(0xffffff);
+      this.maskShape.fillRoundedRect(cx - pw / 2 + 12, logoWorldY - ph / 2 + 12, pw - 24, ph - 24, 24);
+    }
+    if (this.shine) {
+      if (this.shineTween) {
+        this.shineTween.stop();
+        this.shineTween = null;
+      }
+      this.shine.setPosition(cx - pw * 0.75, logoWorldY);
+      this.shineTween = this.tweens.add({
+        targets: this.shine,
+        x: cx + pw * 0.78,
+        duration: 1150,
+        repeat: -1,
+        repeatDelay: 2900,
+        ease: 'Sine.easeInOut',
+      });
+    }
+
+    if (this.privacyGroup) {
+      this.privacyGroup.setPosition(cx, h - 54);
+    }
+
+    this._rebuildMotes();
   }
 }

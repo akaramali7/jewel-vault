@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { ASSET_KEYS, FONTS, GAME_HEIGHT, GAME_WIDTH } from '../config/gameConfig.js';
+import { ASSET_KEYS, FONTS, GAME_WIDTH, VIEWPORT } from '../config/gameConfig.js';
 import { CHAPTER_INFO, LEVELS, TOTAL_LEVELS } from '../config/levels.js';
 import { progressStore } from '../core/ProgressStore.js';
 import { getLocalDateKey } from '../config/dailyConfig.js';
@@ -24,10 +24,11 @@ export class MapScene extends Phaser.Scene {
   constructor() {
     super('MapScene');
     this.soundMgr = soundManager;
+    this.backdropG = null;
     this.scrollContainer = null;
     this.chunkSprites = [];
     this.scrollY = 0;
-    this.minScrollY = -(WORLD_HEIGHT - GAME_HEIGHT);
+    this.minScrollY = -(WORLD_HEIGHT - VIEWPORT.height);
     this.maxScrollY = 0;
     this.isDragging = false;
     this.dragMoved = false;
@@ -36,12 +37,18 @@ export class MapScene extends Phaser.Scene {
     this.nodePositions = [];
     this.chapterLabelText = null;
     this.activeChapterIndex = -1;
+    this.backBtn = null;
+    this.titleSign = null;
+    this.starPill = null;
+    this.villageBadge = null;
+    this.dailyBadge = null;
+    this.bottomBanner = null;
     this.muteBtn = null;
     this.musicBtn = null;
   }
 
   create() {
-    this.minScrollY = Math.min(0, -(WORLD_HEIGHT - GAME_HEIGHT));
+    this.minScrollY = Math.min(0, -(WORLD_HEIGHT - VIEWPORT.height));
     this.maxScrollY = 0;
     this.nodePositions = [];
     this.chunkSprites = [];
@@ -55,10 +62,16 @@ export class MapScene extends Phaser.Scene {
     this._buildTopBar();
     this._buildBottomBanner();
     this._bindScrolling();
+    this._layout();
 
     // Always open centered on the player's current unlocked frontier level.
     const focusLevel = progressStore.getUnlockedMax();
     this._centerOnLevel(focusLevel);
+
+    this.scale.on(Phaser.Scale.Events.RESIZE, this._layout, this);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.scale.off(Phaser.Scale.Events.RESIZE, this._layout, this);
+    });
   }
 
   update(_time, delta) {
@@ -71,14 +84,20 @@ export class MapScene extends Phaser.Scene {
   }
 
   _buildFixedBackdrop() {
-    // Soft sky-to-meadow backdrop so edges never flash dark during overscroll
-    const g = this.add.graphics().setDepth(0);
-    g.fillGradientStyle(0x52b2f2, 0x52b2f2, 0x7ec44e, 0x7ec44e, 1);
-    g.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+    // Soft sky-to-meadow backdrop so edges never flash dark during overscroll or wide screens
+    this.backdropG = this.add.graphics().setDepth(0);
+    this._redrawBackdrop();
+  }
+
+  _redrawBackdrop() {
+    if (!this.backdropG) return;
+    this.backdropG.clear();
+    this.backdropG.fillGradientStyle(0x52b2f2, 0x52b2f2, 0x7ec44e, 0x7ec44e, 1);
+    this.backdropG.fillRect(0, 0, VIEWPORT.width, VIEWPORT.height);
   }
 
   _buildWorldPath() {
-    this.scrollContainer = this.add.container(0, 0).setDepth(2);
+    this.scrollContainer = this.add.container(Math.round((VIEWPORT.width - GAME_WIDTH) / 2), 0).setDepth(2);
 
     for (let id = 1; id <= TOTAL_LEVELS; id += 1) {
       this.nodePositions.push(getMeadowNodeCoords(id));
@@ -396,7 +415,8 @@ export class MapScene extends Phaser.Scene {
 
   _buildTopBar() {
     // 1. Left: rounded carved wooden Back button returning to HomeScene
-    const backBtn = this.add.container(58, 58).setDepth(22);
+    const backBtn = this.add.container(VIEWPORT.hudLeft + 58, 58).setDepth(22);
+    this.backBtn = backBtn;
     const bBg = this.add.graphics();
     bBg.fillStyle(0x47250b, 0.55);
     bBg.fillRoundedRect(-30, -24, 60, 56, 16);
@@ -426,7 +446,8 @@ export class MapScene extends Phaser.Scene {
     backBtn.add(bHit);
 
     // 2. Center: nailed carved wooden "LEVELS" sign plaque
-    const titleSign = this.add.container(GAME_WIDTH / 2, 58).setDepth(21);
+    const titleSign = this.add.container(VIEWPORT.centerX, 58).setDepth(21);
+    this.titleSign = titleSign;
     const sw = 264;
     const sh = 64;
     const sg = this.add.graphics();
@@ -464,7 +485,8 @@ export class MapScene extends Phaser.Scene {
     titleSign.add(titleText);
 
     // 3. Right: star icon + translucent pill showing total earned stars / 300
-    const starPill = this.add.container(GAME_WIDTH - 92, 58).setDepth(21);
+    const starPill = this.add.container(VIEWPORT.hudRight - 92, 58).setDepth(21);
+    this.starPill = starPill;
     const pg = this.add.graphics();
     pg.fillStyle(0x286796, 0.72);
     pg.fillRoundedRect(-58, -20, 128, 40, 20);
@@ -488,11 +510,11 @@ export class MapScene extends Phaser.Scene {
     starPill.add(starReadout);
 
     // Subtle compact Music & Sound toggles tucked neatly beneath the star pill
-    this.musicBtn = this._createMiniAudioButton(GAME_WIDTH - 102, 114, () => {
+    this.musicBtn = this._createMiniAudioButton(VIEWPORT.hudRight - 102, 114, () => {
       this.soundMgr.toggleMusic();
       this._refreshAudioIcons();
     });
-    this.muteBtn = this._createMiniAudioButton(GAME_WIDTH - 48, 114, () => {
+    this.muteBtn = this._createMiniAudioButton(VIEWPORT.hudRight - 48, 114, () => {
       this.soundMgr.toggleMute();
       this._refreshAudioIcons();
     });
@@ -558,15 +580,26 @@ export class MapScene extends Phaser.Scene {
     };
 
     const villageIcon = this.textures.exists('village_fountain_3') ? 'village_fountain_3' : ASSET_KEYS.star;
-    makeTopBadge(92, 114, 128, 42, 0xc98443, 0x8f521e, villageIcon, 'Village', canBuild, () => {
-      this.soundMgr.unlock();
-      this.soundMgr.playSelect();
-      this.scene.start('VillageWorldScene', { returnScene: 'MapScene' });
-    });
+    this.villageBadge = makeTopBadge(
+      VIEWPORT.hudLeft + 92,
+      114,
+      128,
+      42,
+      0xc98443,
+      0x8f521e,
+      villageIcon,
+      'Village',
+      canBuild,
+      () => {
+        this.soundMgr.unlock();
+        this.soundMgr.playSelect();
+        this.scene.start('VillageWorldScene', { returnScene: 'MapScene' });
+      }
+    );
 
     const flameIcon = this.textures.exists('icon_flame') ? 'icon_flame' : ASSET_KEYS.star;
-    makeTopBadge(
-      230,
+    this.dailyBadge = makeTopBadge(
+      VIEWPORT.hudLeft + 230,
       114,
       130,
       42,
@@ -585,10 +618,11 @@ export class MapScene extends Phaser.Scene {
 
   _buildBottomBanner() {
     const currentLv = progressStore.getUnlockedMax();
-    const bannerY = GAME_HEIGHT - 56;
+    const bannerY = VIEWPORT.height - 56;
     const bw = 548;
     const bh = 74;
-    const banner = this.add.container(GAME_WIDTH / 2, bannerY).setDepth(21);
+    const banner = this.add.container(VIEWPORT.centerX, bannerY).setDepth(21);
+    this.bottomBanner = banner;
 
     const bg = this.add.graphics();
     bg.fillStyle(0x3b1e0a, 0.52);
@@ -652,7 +686,7 @@ export class MapScene extends Phaser.Scene {
   _updateActiveChapterBanner() {
     if (!this.chapterLabelText || this.nodePositions.length === 0) return;
     // Find which level is closest to center of the screen
-    const midWorldY = -this.scrollY + GAME_HEIGHT * 0.55;
+    const midWorldY = -this.scrollY + VIEWPORT.height * 0.55;
     let closestId = 1;
     let bestDist = Infinity;
     for (let i = 0; i < this.nodePositions.length; i += 1) {
@@ -743,7 +777,7 @@ export class MapScene extends Phaser.Scene {
   _bindScrolling() {
     this.input.on('pointerdown', (pointer) => {
       this.soundMgr.unlock();
-      if (pointer.y < 146 || pointer.y > GAME_HEIGHT - 102) return;
+      if (pointer.y < 146 || pointer.y > VIEWPORT.height - 102) return;
       this.isDragging = true;
       this.dragMoved = false;
       this.lastPointerY = pointer.y;
@@ -769,13 +803,32 @@ export class MapScene extends Phaser.Scene {
     });
   }
 
+  _layout() {
+    this.minScrollY = Math.min(0, -(WORLD_HEIGHT - VIEWPORT.height));
+    this._redrawBackdrop();
+
+    if (this.scrollContainer) {
+      this.scrollContainer.x = Math.round((VIEWPORT.width - GAME_WIDTH) / 2);
+    }
+    if (this.backBtn) this.backBtn.setPosition(VIEWPORT.hudLeft + 58, 58);
+    if (this.titleSign) this.titleSign.setPosition(VIEWPORT.centerX, 58);
+    if (this.starPill) this.starPill.setPosition(VIEWPORT.hudRight - 92, 58);
+    if (this.musicBtn) this.musicBtn.setPosition(VIEWPORT.hudRight - 102, 114);
+    if (this.muteBtn) this.muteBtn.setPosition(VIEWPORT.hudRight - 48, 114);
+    if (this.villageBadge) this.villageBadge.setPosition(VIEWPORT.hudLeft + 92, 114);
+    if (this.dailyBadge) this.dailyBadge.setPosition(VIEWPORT.hudLeft + 230, 114);
+    if (this.bottomBanner) this.bottomBanner.setPosition(VIEWPORT.centerX, VIEWPORT.height - 56);
+
+    this._setScrollY(this.scrollY);
+  }
+
   _setScrollY(y) {
     this.scrollY = Phaser.Math.Clamp(y, this.minScrollY, this.maxScrollY);
     if (this.scrollContainer) {
       this.scrollContainer.y = this.scrollY;
     }
     const viewTop = -this.scrollY - 80;
-    const viewBot = -this.scrollY + GAME_HEIGHT + 80;
+    const viewBot = -this.scrollY + VIEWPORT.height + 80;
     for (let i = 0; i < this.chunkSprites.length; i += 1) {
       const sp = this.chunkSprites[i];
       const topY = sp.getData('topY');
@@ -788,7 +841,7 @@ export class MapScene extends Phaser.Scene {
   _centerOnLevel(levelId) {
     const pos = this.nodePositions[Math.max(0, Math.min(levelId - 1, TOTAL_LEVELS - 1))];
     if (!pos) return;
-    const targetScroll = GAME_HEIGHT * 0.58 - pos.y;
+    const targetScroll = VIEWPORT.height * 0.58 - pos.y;
     this._setScrollY(targetScroll);
   }
 }

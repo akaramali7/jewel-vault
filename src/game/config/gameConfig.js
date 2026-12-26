@@ -5,6 +5,54 @@
 
 export const GAME_WIDTH = 720;
 export const GAME_HEIGHT = 1280;
+export const MIN_VIEWPORT_HEIGHT = 1140;
+
+export const VIEWPORT = {
+  width: GAME_WIDTH,
+  height: GAME_HEIGHT,
+  get centerX() {
+    return Math.round(this.width / 2);
+  },
+  get centerY() {
+    return Math.round(this.height / 2);
+  },
+  get hudWidth() {
+    return Math.min(this.width, 820);
+  },
+  get hudLeft() {
+    return Math.round((this.width - this.hudWidth) / 2);
+  },
+  get hudRight() {
+    return this.hudLeft + this.hudWidth;
+  },
+};
+
+export function computeViewportSize(containerEl) {
+  let cw = typeof window !== 'undefined' ? window.innerWidth : 360;
+  let ch = typeof window !== 'undefined' ? window.innerHeight : 800;
+
+  if (containerEl && typeof window !== 'undefined') {
+    const cs = window.getComputedStyle(containerEl);
+    const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const rect = containerEl.getBoundingClientRect();
+    const innerW = (rect.width || containerEl.clientWidth || cw) - padX;
+    const innerH = (rect.height || containerEl.clientHeight || ch) - padY;
+    if (innerW > 0 && innerH > 0) {
+      cw = innerW;
+      ch = innerH;
+    }
+  }
+
+  const ratio = cw / Math.max(1, ch);
+  let width = GAME_WIDTH;
+  let height = Math.round(width / ratio);
+  if (height < MIN_VIEWPORT_HEIGHT) {
+    height = MIN_VIEWPORT_HEIGHT;
+    width = Math.max(GAME_WIDTH, Math.round(height * ratio));
+  }
+  return { width, height };
+}
 
 export const BOARD_CONFIG = {
   rows: 8,
@@ -12,7 +60,8 @@ export const BOARD_CONFIG = {
   cellSize: 76,
   framePadding: 26,
   innerGroove: 8,
-  topMargin: 282,
+  topHudBottom: 262,
+  bottomReserve: 174,
   get innerSize() {
     return this.cols * this.cellSize;
   },
@@ -23,16 +72,23 @@ export const BOARD_CONFIG = {
     return this.rows * this.cellSize + (this.framePadding + this.innerGroove) * 2;
   },
   get frameX() {
-    return Math.round((GAME_WIDTH - this.frameWidth) / 2);
+    return Math.round((VIEWPORT.width - this.frameWidth) / 2);
   },
   get frameY() {
-    return this.topMargin;
+    const avail = Math.max(this.frameHeight, VIEWPORT.height - this.bottomReserve - this.topHudBottom);
+    return Math.round(this.topHudBottom + (avail - this.frameHeight) / 2);
   },
   get originX() {
     return this.frameX + this.framePadding + this.innerGroove;
   },
   get originY() {
     return this.frameY + this.framePadding + this.innerGroove;
+  },
+  get boosterBarY() {
+    return VIEWPORT.height - 78;
+  },
+  get swipeHintY() {
+    return VIEWPORT.height - 154;
   },
 };
 

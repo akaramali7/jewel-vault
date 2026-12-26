@@ -2,9 +2,8 @@ import Phaser from 'phaser';
 import {
   ASSET_KEYS,
   FONTS,
-  GAME_HEIGHT,
-  GAME_WIDTH,
   JEWEL_TYPES,
+  VIEWPORT,
 } from '../config/gameConfig.js';
 import { progressStore } from '../core/ProgressStore.js';
 
@@ -135,16 +134,31 @@ export function showPreLevelModal(scene, level, onStart, onBack) {
 
   // Scrim
   const scrim = scene.add
-    .graphics()
-    .fillStyle(0x0a1612, 0.62)
-    .fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT)
-    .setInteractive(new Phaser.Geom.Rectangle(0, 0, GAME_WIDTH, GAME_HEIGHT), Phaser.Geom.Rectangle.Contains);
+    .rectangle(VIEWPORT.centerX, VIEWPORT.centerY, VIEWPORT.width, VIEWPORT.height, 0x0a1612, 0.62)
+    .setInteractive();
   container.add(scrim);
 
   const cw = 560;
   const ch = 560;
-  const card = scene.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2 - 10);
+  const card = scene.add.container(VIEWPORT.centerX, VIEWPORT.centerY - 10);
   container.add(card);
+
+  const applyModalLayout = () => {
+    scrim.setPosition(VIEWPORT.centerX, VIEWPORT.centerY);
+    scrim.setSize(VIEWPORT.width, VIEWPORT.height);
+    if (scrim.input && scrim.input.hitArea) {
+      scrim.input.hitArea.setSize(VIEWPORT.width, VIEWPORT.height);
+    }
+    const fit = Math.min(1, (VIEWPORT.width - 28) / cw, (VIEWPORT.height - 40) / ch);
+    card.setPosition(VIEWPORT.centerX, VIEWPORT.centerY - 10);
+    card.setData('targetScale', fit);
+    card.setScale(fit);
+  };
+  applyModalLayout();
+  scene.scale.on(Phaser.Scale.Events.RESIZE, applyModalLayout);
+  container.once('destroy', () => {
+    scene.scale.off(Phaser.Scale.Events.RESIZE, applyModalLayout);
+  });
 
   // Drop shadow
   const shadow = scene.add.graphics();
@@ -415,10 +429,11 @@ export function showPreLevelModal(scene, level, onStart, onBack) {
   card.add(startBtn);
 
   // Intro animate
-  card.setScale(0.75).setAlpha(0);
+  const preTargetScale = card.getData('targetScale') || 1;
+  card.setScale(0.75 * preTargetScale).setAlpha(0);
   scene.tweens.add({
     targets: card,
-    scale: 1,
+    scale: preTargetScale,
     alpha: 1,
     duration: 240,
     ease: 'Back.easeOut',
@@ -434,16 +449,31 @@ export function showNewMechanicModal(scene, tutorialDef, onContinue) {
   const container = scene.add.container(0, 0).setDepth(45);
 
   const scrim = scene.add
-    .graphics()
-    .fillStyle(0x0a1612, 0.68)
-    .fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT)
-    .setInteractive(new Phaser.Geom.Rectangle(0, 0, GAME_WIDTH, GAME_HEIGHT), Phaser.Geom.Rectangle.Contains);
+    .rectangle(VIEWPORT.centerX, VIEWPORT.centerY, VIEWPORT.width, VIEWPORT.height, 0x0a1612, 0.68)
+    .setInteractive();
   container.add(scrim);
 
   const cw = 540;
   const ch = 540;
-  const card = scene.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2 - 10);
+  const card = scene.add.container(VIEWPORT.centerX, VIEWPORT.centerY - 10);
   container.add(card);
+
+  const applyModalLayout = () => {
+    scrim.setPosition(VIEWPORT.centerX, VIEWPORT.centerY);
+    scrim.setSize(VIEWPORT.width, VIEWPORT.height);
+    if (scrim.input && scrim.input.hitArea) {
+      scrim.input.hitArea.setSize(VIEWPORT.width, VIEWPORT.height);
+    }
+    const fit = Math.min(1, (VIEWPORT.width - 28) / cw, (VIEWPORT.height - 40) / ch);
+    card.setPosition(VIEWPORT.centerX, VIEWPORT.centerY - 10);
+    card.setData('targetScale', fit);
+    card.setScale(fit);
+  };
+  applyModalLayout();
+  scene.scale.on(Phaser.Scale.Events.RESIZE, applyModalLayout);
+  container.once('destroy', () => {
+    scene.scale.off(Phaser.Scale.Events.RESIZE, applyModalLayout);
+  });
 
   // Shadow
   const shadow = scene.add.graphics();
@@ -596,10 +626,11 @@ export function showNewMechanicModal(scene, tutorialDef, onContinue) {
   card.add(gotItBtn);
 
   // Intro animate
-  card.setScale(0.75).setAlpha(0);
+  const mechTargetScale = card.getData('targetScale') || 1;
+  card.setScale(0.75 * mechTargetScale).setAlpha(0);
   scene.tweens.add({
     targets: card,
-    scale: 1,
+    scale: mechTargetScale,
     alpha: 1,
     duration: 240,
     ease: 'Back.easeOut',

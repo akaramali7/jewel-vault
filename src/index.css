@@ -4,7 +4,7 @@
   html,
   body {
     width: 100%;
-    height: 100%;
+    height: 100dvh;
     margin: 0;
     padding: 0;
     overflow: hidden;
@@ -18,7 +18,7 @@
   }
 }
 
-/* Soft widescreen ambience behind the portrait game frame on desktop screens */
+/* Soft ambience behind safe-area insets (not visible when canvas fills viewport) */
 #game-backdrop {
   position: fixed;
   inset: -24px;
@@ -35,18 +35,24 @@
 #game-root {
   position: relative;
   z-index: 1;
-  width: 100vw;
+  box-sizing: border-box;
+  width: 100%;
   height: 100dvh;
+  overflow: hidden;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+
+#game-stage {
+  width: 100%;
+  height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
-    env(safe-area-inset-left);
 }
 
-#game-root canvas {
+#game-stage canvas {
   display: block;
   touch-action: none;
-  box-shadow: 0 22px 64px rgba(34, 48, 22, 0.35);
 }

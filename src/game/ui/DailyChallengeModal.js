@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { ASSET_KEYS, FONTS, GAME_HEIGHT, GAME_WIDTH, JEWEL_TYPES } from '../config/gameConfig.js';
+import { ASSET_KEYS, FONTS, JEWEL_TYPES, VIEWPORT } from '../config/gameConfig.js';
 import {
   buildDailyChallengeConfig,
   DAILY_STREAK_LADDER,
@@ -22,16 +22,31 @@ export function openDailyChallengeModal(scene, onClosed = null) {
   const container = scene.add.container(0, 0).setDepth(60);
 
   const scrim = scene.add
-    .graphics()
-    .fillStyle(0x0b1610, 0.72)
-    .fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT)
-    .setInteractive(new Phaser.Geom.Rectangle(0, 0, GAME_WIDTH, GAME_HEIGHT), Phaser.Geom.Rectangle.Contains);
+    .rectangle(VIEWPORT.centerX, VIEWPORT.centerY, VIEWPORT.width, VIEWPORT.height, 0x0b1610, 0.72)
+    .setInteractive();
   container.add(scrim);
 
   const cw = 620;
   const ch = 840;
-  const card = scene.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2);
+  const card = scene.add.container(VIEWPORT.centerX, VIEWPORT.centerY);
   container.add(card);
+
+  const applyModalLayout = () => {
+    scrim.setPosition(VIEWPORT.centerX, VIEWPORT.centerY);
+    scrim.setSize(VIEWPORT.width, VIEWPORT.height);
+    if (scrim.input && scrim.input.hitArea) {
+      scrim.input.hitArea.setSize(VIEWPORT.width, VIEWPORT.height);
+    }
+    const fit = Math.min(1, (VIEWPORT.width - 24) / cw, (VIEWPORT.height - 32) / ch);
+    card.setPosition(VIEWPORT.centerX, VIEWPORT.centerY);
+    card.setData('targetScale', fit);
+    card.setScale(fit);
+  };
+  applyModalLayout();
+  scene.scale.on(Phaser.Scale.Events.RESIZE, applyModalLayout);
+  container.once('destroy', () => {
+    scene.scale.off(Phaser.Scale.Events.RESIZE, applyModalLayout);
+  });
 
   // Drop shadow & carved oak frame
   const frame = scene.add.graphics();
@@ -382,10 +397,11 @@ export function openDailyChallengeModal(scene, onClosed = null) {
   playBtn.add(hit);
   card.add(playBtn);
 
-  card.setScale(0.78).setAlpha(0);
+  const targetScale = card.getData('targetScale') || 1;
+  card.setScale(0.78 * targetScale).setAlpha(0);
   scene.tweens.add({
     targets: card,
-    scale: 1,
+    scale: targetScale,
     alpha: 1,
     duration: 220,
     ease: 'Back.easeOut',

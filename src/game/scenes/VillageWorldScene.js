@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { ASSET_KEYS, FONTS, GAME_HEIGHT, GAME_WIDTH } from '../config/gameConfig.js';
+import { ASSET_KEYS, FONTS, VIEWPORT } from '../config/gameConfig.js';
 import {
   getCompletedWorldSteps,
   getNextAffordableBuildingInVillage,
@@ -29,6 +29,13 @@ export class VillageWorldScene extends Phaser.Scene {
     this.soundMgr = soundManager;
     this.returnScene = 'HomeScene';
     this.newlyUnlockedId = null;
+    this.bgImage = null;
+    this.motes = null;
+    this.backBtn = null;
+    this.titleSign = null;
+    this.starBadge = null;
+    this.worldGroup = null;
+    this.luluGroup = null;
     this.luluSprite = null;
     this.luluSpeechText = null;
     this.chatterIndex = 0;
@@ -46,16 +53,29 @@ export class VillageWorldScene extends Phaser.Scene {
     this._buildTopBar();
     this._buildRealmNodes();
     this._buildLuluStrip();
+    this._layout();
     this._setInitialSpeech();
+
+    this.scale.on(Phaser.Scale.Events.RESIZE, this._layout, this);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.scale.off(Phaser.Scale.Events.RESIZE, this._layout, this);
+    });
   }
 
   _buildBackdrop() {
-    this.add.image(GAME_WIDTH / 2, GAME_HEIGHT / 2, 'village_world_bg').setDepth(0);
+    this.bgImage = this.add.image(VIEWPORT.centerX, VIEWPORT.centerY, 'village_world_bg').setDepth(0);
+    this._rebuildMotes();
+  }
 
-    this.add
+  _rebuildMotes() {
+    if (this.motes) {
+      this.motes.destroy();
+      this.motes = null;
+    }
+    this.motes = this.add
       .particles(0, 0, ASSET_KEYS.mote, {
-        x: { min: 20, max: GAME_WIDTH - 20 },
-        y: { min: 140, max: 1080 },
+        x: { min: 20, max: Math.max(60, VIEWPORT.width - 20) },
+        y: { min: 120, max: Math.max(200, VIEWPORT.height - 160) },
         speedX: { min: -10, max: 10 },
         speedY: { min: -18, max: -6 },
         scale: { start: 0.2, end: 0.52 },
@@ -70,7 +90,8 @@ export class VillageWorldScene extends Phaser.Scene {
 
   _buildTopBar() {
     // Back button
-    const backBtn = this.add.container(58, 58).setDepth(20);
+    const backBtn = this.add.container(VIEWPORT.hudLeft + 58, 58).setDepth(20);
+    this.backBtn = backBtn;
     const bBg = this.add.graphics();
     bBg.fillStyle(0x47250b, 0.55);
     bBg.fillRoundedRect(-30, -24, 60, 56, 16);
@@ -98,7 +119,8 @@ export class VillageWorldScene extends Phaser.Scene {
     backBtn.add(bHit);
 
     // Center Title Plaque
-    const titleSign = this.add.container(GAME_WIDTH / 2 - 14, 58).setDepth(20);
+    const titleSign = this.add.container(VIEWPORT.centerX - 14, 58).setDepth(20);
+    this.titleSign = titleSign;
     const sw = 324;
     const sh = 68;
     const sg = this.add.graphics();
@@ -142,7 +164,8 @@ export class VillageWorldScene extends Phaser.Scene {
     );
 
     // Available Stars Badge (Top Right)
-    const starBadge = this.add.container(GAME_WIDTH - 90, 58).setDepth(20);
+    const starBadge = this.add.container(VIEWPORT.hudRight - 90, 58).setDepth(20);
+    this.starBadge = starBadge;
     const pg = this.add.graphics();
     pg.fillStyle(0x286796, 0.85);
     pg.fillRoundedRect(-58, -22, 128, 44, 22);
@@ -168,6 +191,7 @@ export class VillageWorldScene extends Phaser.Scene {
   _buildRealmNodes() {
     const state = progressStore.getVillageState();
     const todayKey = getLocalDateKey();
+    this.worldGroup = this.add.container(VIEWPORT.centerX - 360, 0).setDepth(6);
 
     VILLAGES.forEach((v, idx) => {
       const unlocked = progressStore.isVillageUnlocked(v.id);
@@ -178,7 +202,8 @@ export class VillageWorldScene extends Phaser.Scene {
       const canBuild = unlocked && !complete && Boolean(getNextAffordableBuildingInVillage(v.id, state.buildings, state.availableStars));
       const giftReady = complete && progressStore.canClaimVillageDailyGift(v.id, todayKey);
 
-      const node = this.add.container(v.mapPos.x, v.mapPos.y).setDepth(6 + idx);
+      const node = this.add.container(v.mapPos.x, v.mapPos.y);
+      this.worldGroup.add(node);
 
       if (unlocked) {
         const aura = this.add
@@ -228,6 +253,7 @@ export class VillageWorldScene extends Phaser.Scene {
             .setTint(0xffe670)
             .setBlendMode('ADD')
             .setDepth(24);
+          this.worldGroup.add(sp);
           this.tweens.add({
             targets: sp,
             x: v.mapPos.x + Math.cos(ang) * 115,
@@ -374,7 +400,8 @@ export class VillageWorldScene extends Phaser.Scene {
 
   _buildLuluStrip() {
     const luluY = 1172;
-    const container = this.add.container(0, 0).setDepth(22);
+    const container = this.add.container(VIEWPORT.centerX - 360, VIEWPORT.height - 1280).setDepth(22);
+    this.luluGroup = container;
 
     const bx = 194;
     const by = luluY - 64;
@@ -462,6 +489,30 @@ export class VillageWorldScene extends Phaser.Scene {
         alpha: 1,
         duration: 180,
       });
+    }
+  }
+
+  _layout() {
+    const w = VIEWPORT.width;
+    const h = VIEWPORT.height;
+    const cx = VIEWPORT.centerX;
+    const cy = VIEWPORT.centerY;
+
+    if (this.bgImage) {
+      this.bgImage.setPosition(cx, cy);
+      this.bgImage.setScale(Math.max(w / this.bgImage.width, h / this.bgImage.height));
+    }
+    this._rebuildMotes();
+
+    if (this.backBtn) this.backBtn.setPosition(VIEWPORT.hudLeft + 58, 58);
+    if (this.titleSign) this.titleSign.setPosition(cx - 14, 58);
+    if (this.starBadge) this.starBadge.setPosition(VIEWPORT.hudRight - 90, 58);
+
+    if (this.worldGroup) {
+      this.worldGroup.setPosition(cx - 360, Math.round(h / 2 - 640));
+    }
+    if (this.luluGroup) {
+      this.luluGroup.setPosition(cx - 360, h - 1280);
     }
   }
 

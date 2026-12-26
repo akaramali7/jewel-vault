@@ -4,12 +4,11 @@ import {
   BOARD_CONFIG,
   BOOSTER_TYPES,
   FONTS,
-  GAME_HEIGHT,
-  GAME_WIDTH,
   JEWEL_TYPES,
   SCORING,
   SPECIAL_TYPES,
   TIMINGS,
+  VIEWPORT,
 } from '../config/gameConfig.js';
 import { getLevelConfig, TOTAL_LEVELS } from '../config/levels.js';
 import {
@@ -78,6 +77,15 @@ export class GameScene extends Phaser.Scene {
     this.hintPair = null;
     this.hintTweens = [];
     this.modalGroup = null;
+    this.bgImage = null;
+    this.bgFallbackG = null;
+    this.motes = null;
+    this.topHudGroup = null;
+    this._hudOakMaskG = null;
+    this._hudOakMaskRect = null;
+    this._boardMaskG = null;
+    this._boardOrigin = { x: BOARD_CONFIG.originX, y: BOARD_CONFIG.originY };
+    this._pendingBoardRelayout = false;
     this.boardBgGroup = null;
     this.underLayer = null;
     this.boardContainer = null;
@@ -144,6 +152,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   create() {
+    this._boardOrigin = { x: BOARD_CONFIG.originX, y: BOARD_CONFIG.originY };
+    this._pendingBoardRelayout = false;
     this._buildBackground();
     this._buildAmbientMotes();
     this._buildStaticLayers();
@@ -151,10 +161,13 @@ export class GameScene extends Phaser.Scene {
     this._buildBoardContainers();
     this._buildBoosterBar();
     this._buildSwipeHint();
+    this._layout();
     this._bindInput();
     this._bindKeyboard();
 
+    this.scale.on(Phaser.Scale.Events.RESIZE, this._layout, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.scale.off(Phaser.Scale.Events.RESIZE, this._layout, this);
       this.runId += 1;
       this._clearModal();
       this._clearHandGuide();
@@ -162,7 +175,6 @@ export class GameScene extends Phaser.Scene {
       if (this.time) this.time.removeAllEvents();
       this.specialFxMap.clear();
     });
-
 
     this.resetLevel();
   }
@@ -192,21 +204,26 @@ export class GameScene extends Phaser.Scene {
 
   _buildBackground() {
     if (this.textures.exists(ASSET_KEYS.natureBg)) {
-      const bg = this.add.image(GAME_WIDTH / 2, GAME_HEIGHT / 2, ASSET_KEYS.natureBg);
-      bg.setScale(Math.max(GAME_WIDTH / bg.width, GAME_HEIGHT / bg.height));
-      bg.setDepth(0);
+      this.bgImage = this.add.image(VIEWPORT.centerX, VIEWPORT.centerY, ASSET_KEYS.natureBg).setDepth(0);
+      this.bgImage.setScale(Math.max(VIEWPORT.width / this.bgImage.width, VIEWPORT.height / this.bgImage.height));
+      this.bgFallbackG = null;
     } else {
-      const g = this.add.graphics().setDepth(0);
-      g.fillGradientStyle(0x4ea6dc, 0x4ea6dc, 0x7cb854, 0x62993e, 1);
-      g.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+      this.bgImage = null;
+      this.bgFallbackG = this.add.graphics().setDepth(0);
+      this.bgFallbackG.fillGradientStyle(0x4ea6dc, 0x4ea6dc, 0x7cb854, 0x62993e, 1);
+      this.bgFallbackG.fillRect(0, 0, VIEWPORT.width, VIEWPORT.height);
     }
   }
 
   _buildAmbientMotes() {
-    this.add
+    if (this.motes) {
+      this.motes.destroy();
+      this.motes = null;
+    }
+    this.motes = this.add
       .particles(0, 0, ASSET_KEYS.mote, {
-        x: { min: 20, max: GAME_WIDTH - 20 },
-        y: { min: 80, max: GAME_HEIGHT - 80 },
+        x: { min: 20, max: Math.max(60, VIEWPORT.width - 20) },
+        y: { min: 80, max: Math.max(160, VIEWPORT.height - 80) },
         speedX: { min: -12, max: 18 },
         speedY: { min: -22, max: -6 },
         scale: { start: 0.2, end: 0.65 },
@@ -224,8 +241,9 @@ export class GameScene extends Phaser.Scene {
     this.underLayer = this.add.container(0, 0).setDepth(7);
   }
 
-  _drawOakPanel(x, y, width, height, radius, depth = 4, addRivets = true) {
-    const container = this.add.container(0, 0).setDepth(depth);
+  _drawOakPanel(x, y, width, height, radius, depth = 4, addRivets = true, parentContainer = null) {
+    const container = this.add.container(0, 0);
+    if (!parentContainer) container.setDepth(depth);
 
     const shadow = this.add.graphics();
     shadow.fillStyle(0x281608, 0.4);
@@ -242,11 +260,16 @@ export class GameScene extends Phaser.Scene {
       wood.setTileScale(0.45, 0.45);
       wood.setTint(0xdba56e);
 
+      const offsetX = parentContainer ? parentContainer.x : 0;
       const maskG = this.make.graphics({ x: 0, y: 0, add: false });
       maskG.fillStyle(0xffffff);
-      maskG.fillRoundedRect(x, y, width, height, radius);
+      maskG.fillRoundedRect(offsetX + x, y, width, height, radius);
       wood.setMask(maskG.createGeometryMask());
       container.add(wood);
+      if (parentContainer) {
+        this._hudOakMaskG = maskG;
+        this._hudOakMaskRect = { x, y, width, height, radius };
+      }
     } else {
       const fallback = this.add.graphics();
       fallback.fillGradientStyle(0xab6f3b, 0xab6f3b, 0x6f411e, 0x6f411e, 1);
@@ -280,6 +303,7 @@ export class GameScene extends Phaser.Scene {
       container.add(rivets);
     }
 
+    if (parentContainer) parentContainer.add(container);
     return container;
   }
 
@@ -404,6 +428,8 @@ export class GameScene extends Phaser.Scene {
    * ======================================================= */
 
   _buildHud() {
+    this.topHudGroup = this.add.container(VIEWPORT.centerX - 360, 0).setDepth(10);
+
     // Top bar: Title + Level badge + Map / Restart / Mute circular wooden buttons
     this.levelTitleText = this.add
       .text(32, 54, `Level ${this.level.id}`, {
@@ -414,9 +440,9 @@ export class GameScene extends Phaser.Scene {
         stroke: '#4e2b10',
         strokeThickness: 7,
       })
-      .setOrigin(0, 0.5)
-      .setDepth(12);
+      .setOrigin(0, 0.5);
     this.levelTitleText.setShadow(0, 4, 'rgba(42,22,8,0.42)', 6, true, true);
+    this.topHudGroup.add(this.levelTitleText);
 
     this.chapterSubtitle = this.add
       .text(220, 58, '', {
@@ -427,32 +453,38 @@ export class GameScene extends Phaser.Scene {
         stroke: '#4e2b10',
         strokeThickness: 4,
       })
-      .setOrigin(0, 0.5)
-      .setDepth(12);
+      .setOrigin(0, 0.5);
+    this.topHudGroup.add(this.chapterSubtitle);
 
-    this._createIconButton(476, 54, 'map', () => {
-      if (this.state === STATE.BONUS) return;
-      this.soundMgr.unlock();
-      this.soundMgr.playSelect();
-      this.scene.start(this.returnScene || 'MapScene');
-    });
+    this.topHudGroup.add(
+      this._createIconButton(476, 54, 'map', () => {
+        if (this.state === STATE.BONUS) return;
+        this.soundMgr.unlock();
+        this.soundMgr.playSelect();
+        this.scene.start(this.returnScene || 'MapScene');
+      })
+    );
 
-    this._createIconButton(538, 54, 'restart', () => {
-      if (this.state === STATE.BONUS) return;
-      this.soundMgr.unlock();
-      this.soundMgr.playSelect();
-      this.resetLevel();
-    });
+    this.topHudGroup.add(
+      this._createIconButton(538, 54, 'restart', () => {
+        if (this.state === STATE.BONUS) return;
+        this.soundMgr.unlock();
+        this.soundMgr.playSelect();
+        this.resetLevel();
+      })
+    );
 
     this.musicBtn = this._createIconButton(600, 54, 'music', () => {
       this.soundMgr.toggleMusic();
       this._refreshMuteIcon();
     });
+    this.topHudGroup.add(this.musicBtn);
 
     this.muteBtn = this._createIconButton(662, 54, 'mute', () => {
       this.soundMgr.toggleMute();
       this._refreshMuteIcon();
     });
+    this.topHudGroup.add(this.muteBtn);
     this._refreshMuteIcon();
 
     // Carved Oak Score & Goal Plaque
@@ -460,20 +492,21 @@ export class GameScene extends Phaser.Scene {
     const py = 98;
     const pw = 664;
     const ph = 158;
-    this._drawOakPanel(px, py, pw, ph, 22, 10, true);
+    this._drawOakPanel(px, py, pw, ph, 22, 10, true, this.topHudGroup);
 
     // Moves dial (left)
     const dialX = px + 22;
     const dialY = py + 18;
     const dialW = 132;
     const dialH = ph - 36;
-    const movesWell = this.add.graphics().setDepth(11);
+    const movesWell = this.add.graphics();
     movesWell.fillStyle(0x47260e, 1);
     movesWell.fillRoundedRect(dialX, dialY, dialW, dialH, 16);
     movesWell.fillStyle(0xf9edd3, 1);
     movesWell.fillRoundedRect(dialX + 4, dialY + 4, dialW - 8, dialH - 8, 13);
     movesWell.lineStyle(2, 0xd8b683, 0.9);
     movesWell.strokeRoundedRect(dialX + 6, dialY + 6, dialW - 12, dialH - 12, 11);
+    this.topHudGroup.add(movesWell);
 
     this.movesDialLabel = this.add
       .text(dialX + dialW / 2, dialY + 26, 'MOVES', {
@@ -482,8 +515,8 @@ export class GameScene extends Phaser.Scene {
         fontStyle: '800',
         color: '#7a4b22',
       })
-      .setOrigin(0.5)
-      .setDepth(12);
+      .setOrigin(0.5);
+    this.topHudGroup.add(this.movesDialLabel);
 
     this.movesText = this.add
       .text(dialX + dialW / 2, dialY + 76, String(this.movesLeft), {
@@ -492,17 +525,18 @@ export class GameScene extends Phaser.Scene {
         fontStyle: '800',
         color: '#3f220d',
       })
-      .setOrigin(0.5)
-      .setDepth(12);
+      .setOrigin(0.5);
+    this.topHudGroup.add(this.movesText);
 
     // Goals strip (top-right inside plaque)
-    this.goalContainer = this.add.container(dialX + dialW + 22, py + 44).setDepth(12);
+    this.goalContainer = this.add.container(dialX + dialW + 22, py + 44);
+    this.topHudGroup.add(this.goalContainer);
 
     // Score & compact 3-star progress bar (bottom-right inside plaque)
     const sx = dialX + dialW + 22;
     const sw = px + pw - 24 - sx;
 
-    this.add
+    const scoreLbl = this.add
       .text(sx, py + 94, 'SCORE', {
         fontFamily: FONTS.ui,
         fontSize: '14px',
@@ -511,8 +545,8 @@ export class GameScene extends Phaser.Scene {
         stroke: '#3a1d0a',
         strokeThickness: 3,
       })
-      .setOrigin(0, 0.5)
-      .setDepth(12);
+      .setOrigin(0, 0.5);
+    this.topHudGroup.add(scoreLbl);
 
     this.scoreText = this.add
       .text(sx + 68, py + 94, '0', {
@@ -523,27 +557,30 @@ export class GameScene extends Phaser.Scene {
         stroke: '#3a1d0a',
         strokeThickness: 5,
       })
-      .setOrigin(0, 0.5)
-      .setDepth(12);
+      .setOrigin(0, 0.5);
+    this.topHudGroup.add(this.scoreText);
 
     const barX = sx;
     const barY = py + 118;
     const barW = sw - 12;
     const barH = 20;
 
-    const track = this.add.graphics().setDepth(11);
+    const track = this.add.graphics();
     track.fillStyle(0x3a1e0a, 1);
     track.fillRoundedRect(barX, barY, barW, barH, 10);
     track.lineStyle(2, 0x8d592d, 0.7);
     track.strokeRoundedRect(barX, barY, barW, barH, 10);
+    this.topHudGroup.add(track);
 
     this.progressBarMetrics = { x: barX + 3, y: barY + 3, w: barW - 6, h: barH - 6 };
-    this.progressBarFill = this.add.graphics().setDepth(12);
+    this.progressBarFill = this.add.graphics();
+    this.topHudGroup.add(this.progressBarFill);
 
     // 3 star markers along the progress bar matching starThresholds[0..2]
     this.starTicks = [];
     for (let i = 0; i < 3; i += 1) {
-      const tick = this.add.image(barX + barW, barY + barH / 2, ASSET_KEYS.star).setDisplaySize(28, 28).setDepth(13);
+      const tick = this.add.image(barX + barW, barY + barH / 2, ASSET_KEYS.star).setDisplaySize(28, 28);
+      this.topHudGroup.add(tick);
       this.starTicks.push(tick);
     }
   }
@@ -754,10 +791,10 @@ export class GameScene extends Phaser.Scene {
   _buildBoardContainers() {
     const { originX, originY, innerSize } = BOARD_CONFIG;
 
-    const maskG = this.make.graphics({ x: 0, y: 0, add: false });
-    maskG.fillStyle(0xffffff);
-    maskG.fillRoundedRect(originX - 4, originY - 4, innerSize + 8, innerSize + 8, 12);
-    const mask = maskG.createGeometryMask();
+    this._boardMaskG = this.make.graphics({ x: 0, y: 0, add: false });
+    this._boardMaskG.fillStyle(0xffffff);
+    this._boardMaskG.fillRoundedRect(originX - 4, originY - 4, innerSize + 8, innerSize + 8, 12);
+    const mask = this._boardMaskG.createGeometryMask();
 
     this.boardContainer = this.add.container(0, 0).setDepth(8);
     this.boardContainer.setMask(mask);
@@ -772,15 +809,14 @@ export class GameScene extends Phaser.Scene {
 
     this.fxContainer = this.add.container(0, 0).setDepth(20);
     this.screenFlash = this.add
-      .rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, 0xfff9db, 0)
+      .rectangle(VIEWPORT.centerX, VIEWPORT.centerY, VIEWPORT.width, VIEWPORT.height, 0xfff9db, 0)
       .setDepth(22);
   }
 
   _buildBoosterBar() {
-    const barY = BOARD_CONFIG.frameY + BOARD_CONFIG.frameHeight + 132;
     const barW = 540;
     const barH = 104;
-    this.boosterBar = this.add.container(GAME_WIDTH / 2, barY).setDepth(14);
+    this.boosterBar = this.add.container(VIEWPORT.centerX, BOARD_CONFIG.boosterBarY).setDepth(14);
 
     // Compact wooden tray backing for free earned boosters
     const tray = this.add.graphics();
@@ -944,9 +980,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   _buildSwipeHint() {
-    const hintY = BOARD_CONFIG.frameY + BOARD_CONFIG.frameHeight + 52;
     this.swipeHintText = this.add
-      .text(GAME_WIDTH / 2, hintY, '', {
+      .text(VIEWPORT.centerX, BOARD_CONFIG.swipeHintY, '', {
         fontFamily: FONTS.ui,
         fontSize: '20px',
         fontStyle: '700',
@@ -960,7 +995,7 @@ export class GameScene extends Phaser.Scene {
     // Big dramatic combo & bomb callout across center of the board
     const boardMidY = BOARD_CONFIG.originY + BOARD_CONFIG.innerSize / 2 - 20;
     this.toastText = this.add
-      .text(GAME_WIDTH / 2, boardMidY, '', {
+      .text(VIEWPORT.centerX, boardMidY, '', {
         fontFamily: FONTS.display,
         fontSize: '50px',
         fontStyle: '700',
@@ -972,6 +1007,109 @@ export class GameScene extends Phaser.Scene {
       .setDepth(26)
       .setAlpha(0);
     this.toastText.setShadow(0, 5, 'rgba(28, 12, 4, 0.55)', 10, true, true);
+  }
+
+  _layout() {
+    const w = VIEWPORT.width;
+    const h = VIEWPORT.height;
+    const cx = VIEWPORT.centerX;
+    const cy = VIEWPORT.centerY;
+
+    if (this.bgImage) {
+      this.bgImage.setPosition(cx, cy);
+      this.bgImage.setScale(Math.max(w / this.bgImage.width, h / this.bgImage.height));
+    } else if (this.bgFallbackG) {
+      this.bgFallbackG.clear();
+      this.bgFallbackG.fillGradientStyle(0x4ea6dc, 0x4ea6dc, 0x7cb854, 0x62993e, 1);
+      this.bgFallbackG.fillRect(0, 0, w, h);
+    }
+
+    this._buildAmbientMotes();
+
+    if (this.screenFlash) {
+      this.screenFlash.setPosition(cx, cy);
+      this.screenFlash.setSize(w, h);
+    }
+
+    if (this.topHudGroup) {
+      this.topHudGroup.x = cx - 360;
+      if (this._hudOakMaskG && this._hudOakMaskRect) {
+        const r = this._hudOakMaskRect;
+        this._hudOakMaskG.clear();
+        this._hudOakMaskG.fillStyle(0xffffff);
+        this._hudOakMaskG.fillRoundedRect(this.topHudGroup.x + r.x, r.y, r.width, r.height, r.radius);
+      }
+    }
+
+    if (this.boosterBar) {
+      this.boosterBar.setPosition(cx, BOARD_CONFIG.boosterBarY);
+    }
+    if (this.swipeHintText) {
+      this.swipeHintText.setPosition(cx, BOARD_CONFIG.swipeHintY);
+    }
+
+    if (
+      this._boardOrigin &&
+      (BOARD_CONFIG.originX !== this._boardOrigin.x || BOARD_CONFIG.originY !== this._boardOrigin.y)
+    ) {
+      const busy = this.activeOps > 0 || (this.colBusy && this.colBusy.some((v) => v > 0));
+      if (busy) {
+        this._pendingBoardRelayout = true;
+      } else {
+        this._relayoutBoard();
+      }
+    }
+  }
+
+  _relayoutBoard() {
+    if (!this._boardOrigin) return;
+    const dx = BOARD_CONFIG.originX - this._boardOrigin.x;
+    const dy = BOARD_CONFIG.originY - this._boardOrigin.y;
+    if (dx === 0 && dy === 0) return;
+
+    this._boardOrigin = { x: BOARD_CONFIG.originX, y: BOARD_CONFIG.originY };
+    this._pendingBoardRelayout = false;
+    this._stopHint();
+
+    if (this._boardMaskG) {
+      this._boardMaskG.clear();
+      this._boardMaskG.fillStyle(0xffffff);
+      this._boardMaskG.fillRoundedRect(
+        BOARD_CONFIG.originX - 4,
+        BOARD_CONFIG.originY - 4,
+        BOARD_CONFIG.innerSize + 8,
+        BOARD_CONFIG.innerSize + 8,
+        12
+      );
+    }
+
+    if (this.engine && this.boardBgGroup) {
+      this._rebuildBoardSurface();
+    }
+
+    [this.underLayer, this.boardContainer, this.overLayer, this.fxContainer].forEach((layer) => {
+      if (!layer || !Array.isArray(layer.list)) return;
+      for (let i = 0; i < layer.list.length; i += 1) {
+        const child = layer.list[i];
+        child.x += dx;
+        child.y += dy;
+      }
+    });
+
+    if (this.selectionRing) {
+      this.selectionRing.x += dx;
+      this.selectionRing.y += dy;
+    }
+    if (this.toastText) {
+      this.toastText.x = VIEWPORT.centerX;
+      this.toastText.y += dy;
+    }
+    if (this.handSwipeGuide) {
+      this._showFirstMoveHandGuide();
+    }
+    if (this.state === STATE.IDLE) {
+      this._scheduleHint();
+    }
   }
 
   /* =========================================================
@@ -3121,6 +3259,10 @@ export class GameScene extends Phaser.Scene {
 
   _checkSettled() {
     if (this.activeOps > 0 || this.colBusy.some((v) => v > 0)) return;
+    if (this._pendingBoardRelayout) {
+      this._pendingBoardRelayout = false;
+      this._relayoutBoard();
+    }
     if (
       this.state === STATE.WIN ||
       this.state === STATE.LOSE ||
@@ -3316,11 +3458,12 @@ export class GameScene extends Phaser.Scene {
       this.soundMgr.playBonusTick(step);
       step += 1;
 
+      const hudOffsetX = this.topHudGroup ? this.topHudGroup.x : 0;
       const orb = this._acquireFromPool(this.sparklePool, ASSET_KEYS.sparkle);
-      orb.setPosition(116, 178).setScale(0.65).setTint(0xffe066).setAlpha(1);
+      orb.setPosition(hudOffsetX + 116, 178).setScale(0.65).setTint(0xffe066).setAlpha(1);
       this.tweens.add({
         targets: orb,
-        x: 310,
+        x: hudOffsetX + 310,
         y: 192,
         scale: 0.2,
         alpha: 0.2,
@@ -3596,14 +3739,28 @@ export class GameScene extends Phaser.Scene {
     this.modalGroup = container;
 
     const scrim = this.add
-      .rectangle(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, 0x1e1107, 0.56)
+      .rectangle(VIEWPORT.centerX, VIEWPORT.centerY, VIEWPORT.width, VIEWPORT.height, 0x1e1107, 0.56)
       .setInteractive();
     container.add(scrim);
 
     const cw = 544;
     const ch = isWin ? 646 : 520;
-    const card = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2 - 14);
+    const fitScale = () =>
+      Math.min(1, (VIEWPORT.width - 36) / cw, (VIEWPORT.height - 60) / ch);
+    const card = this.add.container(VIEWPORT.centerX, VIEWPORT.centerY - 14);
     container.add(card);
+
+    const onResize = () => {
+      if (!container.scene) return;
+      scrim.setPosition(VIEWPORT.centerX, VIEWPORT.centerY);
+      scrim.setSize(VIEWPORT.width, VIEWPORT.height);
+      card.setPosition(VIEWPORT.centerX, VIEWPORT.centerY - 14);
+      card.setScale(fitScale());
+    };
+    this.scale.on(Phaser.Scale.Events.RESIZE, onResize);
+    container.once(Phaser.GameObjects.Events.DESTROY, () => {
+      this.scale.off(Phaser.Scale.Events.RESIZE, onResize);
+    });
 
     const shadow = this.add.graphics();
     shadow.fillStyle(0x160a03, 0.52);
@@ -3876,8 +4033,9 @@ export class GameScene extends Phaser.Scene {
       card.add(this._makeModalButton(0, ch / 2 - 60, 210, 54, 'Map', false, false, () => this.scene.start('MapScene')));
     }
 
-    card.setScale(0.76).setAlpha(0);
-    this.tweens.add({ targets: card, scale: 1, alpha: 1, duration: 260, ease: 'Back.easeOut' });
+    const targetScale = fitScale();
+    card.setScale(0.76 * targetScale).setAlpha(0);
+    this.tweens.add({ targets: card, scale: targetScale, alpha: 1, duration: 260, ease: 'Back.easeOut' });
     scrim.setAlpha(0);
     this.tweens.add({ targets: scrim, alpha: 1, duration: 200 });
   }

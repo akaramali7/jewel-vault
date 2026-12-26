@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { ASSET_KEYS, FONTS, GAME_HEIGHT, GAME_WIDTH } from '../config/gameConfig.js';
+import { ASSET_KEYS, FONTS, VIEWPORT } from '../config/gameConfig.js';
 import {
   getBuildingById,
   getNextAffordableBuildingInVillage,
@@ -29,6 +29,15 @@ export class VillageScene extends Phaser.Scene {
     this.village = getVillageById('forest');
     this.selectedBuildingId = 'fountain';
     this.buildingNodes = new Map();
+    this.bgImage = null;
+    this.motes = null;
+    this.backBtn = null;
+    this.worldBtn = null;
+    this.titleSign = null;
+    this.starBadge = null;
+    this.dailyPill = null;
+    this.worldGroup = null;
+    this.luluGroup = null;
     this.starText = null;
     this.progressText = null;
     this.luluSprite = null;
@@ -76,6 +85,7 @@ export class VillageScene extends Phaser.Scene {
     this._buildPlazaDailyGift();
     this._buildLuluGuide();
     this._buildRestorationDrawer();
+    this._layout();
 
     this._selectBuilding(this.selectedBuildingId, false);
     this._setInitialLuluGreeting();
@@ -92,7 +102,9 @@ export class VillageScene extends Phaser.Scene {
       });
     }
 
+    this.scale.on(Phaser.Scale.Events.RESIZE, this._layout, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.scale.off(Phaser.Scale.Events.RESIZE, this._layout, this);
       if (this.dailyModal) {
         this.dailyModal.destroy(true);
         this.dailyModal = null;
@@ -105,12 +117,19 @@ export class VillageScene extends Phaser.Scene {
   }
 
   _buildBackdrop() {
-    this.add.image(GAME_WIDTH / 2, GAME_HEIGHT / 2, this.village.backdropKey).setDepth(0);
+    this.bgImage = this.add.image(VIEWPORT.centerX, VIEWPORT.centerY, this.village.backdropKey).setDepth(0);
+    this._rebuildMotes();
+  }
 
-    this.add
+  _rebuildMotes() {
+    if (this.motes) {
+      this.motes.destroy();
+      this.motes = null;
+    }
+    this.motes = this.add
       .particles(0, 0, ASSET_KEYS.mote, {
-        x: { min: 20, max: GAME_WIDTH - 20 },
-        y: { min: 140, max: 740 },
+        x: { min: 20, max: Math.max(60, VIEWPORT.width - 20) },
+        y: { min: 140, max: Math.max(240, VIEWPORT.height - 540) },
         speedX: { min: -10, max: 12 },
         speedY: { min: -20, max: -6 },
         scale: { start: 0.2, end: 0.55 },
@@ -126,7 +145,8 @@ export class VillageScene extends Phaser.Scene {
 
   _buildTopBar() {
     // 1. Back button
-    const backBtn = this.add.container(48, 56).setDepth(20);
+    const backBtn = this.add.container(VIEWPORT.hudLeft + 48, 56).setDepth(20);
+    this.backBtn = backBtn;
     const bBg = this.add.graphics();
     bBg.fillStyle(0x47250b, 0.55);
     bBg.fillRoundedRect(-28, -24, 56, 54, 15);
@@ -155,7 +175,8 @@ export class VillageScene extends Phaser.Scene {
     backBtn.add(bHit);
 
     // 2. World Map shortcut button
-    const worldBtn = this.add.container(114, 56).setDepth(20);
+    const worldBtn = this.add.container(VIEWPORT.hudLeft + 114, 56).setDepth(20);
+    this.worldBtn = worldBtn;
     const wBg = this.add.graphics();
     wBg.fillStyle(0x1e4061, 0.55);
     wBg.fillRoundedRect(-28, -24, 56, 54, 15);
@@ -186,7 +207,8 @@ export class VillageScene extends Phaser.Scene {
     worldBtn.add(wHit);
 
     // 3. Center Title Plaque
-    const titleSign = this.add.container(354, 56).setDepth(20);
+    const titleSign = this.add.container(VIEWPORT.centerX - 6, 56).setDepth(20);
+    this.titleSign = titleSign;
     const sw = 328;
     const sh = 66;
     const sg = this.add.graphics();
@@ -227,7 +249,8 @@ export class VillageScene extends Phaser.Scene {
     titleSign.add(this.progressText);
 
     // 4. Available Stars Badge (Top Right)
-    const starBadge = this.add.container(GAME_WIDTH - 84, 56).setDepth(20);
+    const starBadge = this.add.container(VIEWPORT.hudRight - 84, 56).setDepth(20);
+    this.starBadge = starBadge;
     const pg = this.add.graphics();
     pg.fillStyle(0x286796, 0.85);
     pg.fillRoundedRect(-56, -22, 122, 44, 22);
@@ -257,7 +280,8 @@ export class VillageScene extends Phaser.Scene {
     const dailyStatus = progressStore.getDailyStatus(todayKey);
     const dailyCfg = buildDailyChallengeConfig(todayKey);
 
-    const pill = this.add.container(GAME_WIDTH - 108, 118).setDepth(20);
+    const pill = this.add.container(VIEWPORT.hudRight - 108, 118).setDepth(20);
+    this.dailyPill = pill;
     const pw = 186;
     const ph = 46;
     const g = this.add.graphics();
@@ -312,10 +336,12 @@ export class VillageScene extends Phaser.Scene {
 
   _buildBuildings() {
     const avail = progressStore.getAvailableVillageStars();
+    this.worldGroup = this.add.container(VIEWPORT.centerX - 360, 0).setDepth(5);
 
     this.village.buildings.forEach((b) => {
       const stage = progressStore.getBuildingStage(b.id);
-      const container = this.add.container(b.x, b.y).setDepth(5);
+      const container = this.add.container(b.x, b.y);
+      this.worldGroup.add(container);
 
       const selectRing = this.add.graphics();
       selectRing.lineStyle(4, 0xffe46b, 0.95);
@@ -398,7 +424,12 @@ export class VillageScene extends Phaser.Scene {
     const giftReady = progressStore.canClaimVillageDailyGift(this.village.id);
     if (!isComplete || !giftReady) return;
 
-    const c = this.add.container(364, 514).setDepth(12);
+    const c = this.add.container(364, 514);
+    if (this.worldGroup) {
+      this.worldGroup.add(c);
+    } else {
+      c.setDepth(12);
+    }
     const glow = this.add
       .image(0, 0, ASSET_KEYS.glow)
       .setDisplaySize(164, 164)
@@ -469,8 +500,10 @@ export class VillageScene extends Phaser.Scene {
       this.starText.setText(String(res.availableStars));
     }
 
-    const originX = this.giftNode ? this.giftNode.x : 364;
-    const originY = this.giftNode ? this.giftNode.y : 514;
+    const wx = this.worldGroup ? this.worldGroup.x : 0;
+    const wy = this.worldGroup ? this.worldGroup.y : 0;
+    const originX = wx + (this.giftNode ? this.giftNode.x : 364);
+    const originY = wy + (this.giftNode ? this.giftNode.y : 514);
 
     for (let k = 0; k < 14; k += 1) {
       const ang = (Math.PI * 2 * k) / 14;
@@ -572,7 +605,8 @@ export class VillageScene extends Phaser.Scene {
 
   _buildLuluGuide() {
     const luluY = 788;
-    const container = this.add.container(0, 0).setDepth(15);
+    const container = this.add.container(VIEWPORT.centerX - 360, VIEWPORT.height - 1280).setDepth(15);
+    this.luluGroup = container;
 
     const bx = 204;
     const by = luluY - 64;
@@ -718,8 +752,37 @@ export class VillageScene extends Phaser.Scene {
   }
 
   _buildRestorationDrawer() {
-    this.drawerContainer = this.add.container(GAME_WIDTH / 2, 1084).setDepth(16);
+    this.drawerContainer = this.add.container(VIEWPORT.centerX, VIEWPORT.height - 196).setDepth(16);
     this._rebuildRestorationDrawer();
+  }
+
+  _layout() {
+    const w = VIEWPORT.width;
+    const h = VIEWPORT.height;
+    const cx = VIEWPORT.centerX;
+    const cy = VIEWPORT.centerY;
+
+    if (this.bgImage) {
+      this.bgImage.setPosition(cx, cy);
+      this.bgImage.setScale(Math.max(w / this.bgImage.width, h / this.bgImage.height));
+    }
+    this._rebuildMotes();
+
+    if (this.backBtn) this.backBtn.setPosition(VIEWPORT.hudLeft + 48, 56);
+    if (this.worldBtn) this.worldBtn.setPosition(VIEWPORT.hudLeft + 114, 56);
+    if (this.titleSign) this.titleSign.setPosition(cx - 6, 56);
+    if (this.starBadge) this.starBadge.setPosition(VIEWPORT.hudRight - 84, 56);
+    if (this.dailyPill) this.dailyPill.setPosition(VIEWPORT.hudRight - 108, 118);
+
+    if (this.worldGroup) {
+      this.worldGroup.setPosition(cx - 360, Math.round(h / 2 - 640));
+    }
+    if (this.luluGroup) {
+      this.luluGroup.setPosition(cx - 360, h - 1280);
+    }
+    if (this.drawerContainer) {
+      this.drawerContainer.setPosition(cx, h - 196);
+    }
   }
 
   _rebuildRestorationDrawer() {
@@ -953,8 +1016,12 @@ export class VillageScene extends Phaser.Scene {
 
     this.isAnimatingBuild = true;
     const node = this.buildingNodes.get(buildingId);
-    const startX = GAME_WIDTH - 134;
+    const startX = VIEWPORT.hudRight - 134;
     const startY = 56;
+    const wx = this.worldGroup ? this.worldGroup.x : 0;
+    const wy = this.worldGroup ? this.worldGroup.y : 0;
+    const targetBx = wx + b.x;
+    const targetBy = wy + b.y;
 
     this.soundMgr.playBombCreate();
     const starCount = Math.min(cost, 6);
@@ -965,8 +1032,8 @@ export class VillageScene extends Phaser.Scene {
         .setDepth(35);
       this.tweens.add({
         targets: starFly,
-        x: b.x + Phaser.Math.Between(-24, 24),
-        y: b.y + Phaser.Math.Between(-18, 18),
+        x: targetBx + Phaser.Math.Between(-24, 24),
+        y: targetBy + Phaser.Math.Between(-18, 18),
         scale: { from: 0.35, to: 0.5 },
         angle: 360,
         duration: 420,
@@ -1007,8 +1074,13 @@ export class VillageScene extends Phaser.Scene {
         });
       }
 
+      const curWx = this.worldGroup ? this.worldGroup.x : 0;
+      const curWy = this.worldGroup ? this.worldGroup.y : 0;
+      const fxX = curWx + b.x;
+      const fxY = curWy + b.y;
+
       const ring = this.add
-        .image(b.x, b.y, ASSET_KEYS.ring)
+        .image(fxX, fxY, ASSET_KEYS.ring)
         .setDisplaySize(70, 70)
         .setTint(0xffe164)
         .setBlendMode('ADD')
@@ -1026,15 +1098,15 @@ export class VillageScene extends Phaser.Scene {
         const ang = (Math.PI * 2 * k) / 10;
         const dist = Phaser.Math.Between(55, 118);
         const sp = this.add
-          .image(b.x, b.y, ASSET_KEYS.sparkle)
+          .image(fxX, fxY, ASSET_KEYS.sparkle)
           .setDisplaySize(32, 32)
           .setTint(k % 2 === 0 ? 0xffe46b : 0x62ff9e)
           .setBlendMode('ADD')
           .setDepth(31);
         this.tweens.add({
           targets: sp,
-          x: b.x + Math.cos(ang) * dist,
-          y: b.y + Math.sin(ang) * dist,
+          x: fxX + Math.cos(ang) * dist,
+          y: fxY + Math.sin(ang) * dist,
           scale: 0.1,
           alpha: 0,
           duration: 520,
@@ -1056,7 +1128,7 @@ export class VillageScene extends Phaser.Scene {
       if (result.giftBooster && !result.villageCompletedNow) {
         const giftNames = { hammer: 'Hammer', shuffle: 'Shuffle', freeSwap: 'Free Swap' };
         const toast = this.add
-          .text(GAME_WIDTH / 2, b.y - 108, `${b.name} Complete! +1 ${giftNames[result.giftBooster] || 'Booster'}`, {
+          .text(VIEWPORT.centerX, fxY - 108, `${b.name} Complete! +1 ${giftNames[result.giftBooster] || 'Booster'}`, {
             fontFamily: FONTS.ui,
             fontSize: '21px',
             fontStyle: '800',
@@ -1068,7 +1140,7 @@ export class VillageScene extends Phaser.Scene {
           .setDepth(36);
         this.tweens.add({
           targets: toast,
-          y: b.y - 156,
+          y: fxY - 156,
           alpha: 0,
           duration: 1800,
           ease: 'Cubic.easeOut',
@@ -1098,7 +1170,7 @@ export class VillageScene extends Phaser.Scene {
   _launchFireworkBurst(fx, fy, tintColor) {
     // Rocket trail rising to (fx, fy)
     const rocket = this.add
-      .image(fx, 680, ASSET_KEYS.sparkle)
+      .image(fx, Math.round(VIEWPORT.height * 0.53), ASSET_KEYS.sparkle)
       .setDisplaySize(22, 22)
       .setTint(tintColor)
       .setBlendMode('ADD')
@@ -1160,13 +1232,14 @@ export class VillageScene extends Phaser.Scene {
     this.time.delayedCall(260, () => this.soundMgr.playWin());
 
     // Multi-wave fireworks across sky
+    const fwOffsetX = VIEWPORT.centerX - 360;
     const fireworkSpecs = [
-      { delay: 0, x: 165, y: 210, col: 0xff5ca8 },
-      { delay: 180, x: 545, y: 190, col: 0x4beeff },
-      { delay: 360, x: 360, y: 150, col: 0xffe45e },
-      { delay: 640, x: 215, y: 260, col: 0x5eff9a },
-      { delay: 840, x: 510, y: 250, col: 0xc278ff },
-      { delay: 1120, x: 360, y: 205, col: 0xffa43d },
+      { delay: 0, x: fwOffsetX + 165, y: 210, col: 0xff5ca8 },
+      { delay: 180, x: fwOffsetX + 545, y: 190, col: 0x4beeff },
+      { delay: 360, x: fwOffsetX + 360, y: 150, col: 0xffe45e },
+      { delay: 640, x: fwOffsetX + 215, y: 260, col: 0x5eff9a },
+      { delay: 840, x: fwOffsetX + 510, y: 250, col: 0xc278ff },
+      { delay: 1120, x: fwOffsetX + 360, y: 205, col: 0xffa43d },
     ];
     fireworkSpecs.forEach((fw) => {
       this.time.delayedCall(fw.delay, () => {
@@ -1181,16 +1254,28 @@ export class VillageScene extends Phaser.Scene {
     this.celebrationModal = container;
 
     const scrim = this.add
-      .graphics()
-      .fillStyle(0x0b1610, 0.72)
-      .fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT)
-      .setInteractive(new Phaser.Geom.Rectangle(0, 0, GAME_WIDTH, GAME_HEIGHT), Phaser.Geom.Rectangle.Contains);
+      .rectangle(VIEWPORT.centerX, VIEWPORT.centerY, VIEWPORT.width, VIEWPORT.height, 0x0b1610, 0.72)
+      .setInteractive();
     container.add(scrim);
 
     const cw = 612;
     const ch = 674;
-    const card = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2 + 24);
+    const fitScale = () =>
+      Math.min(1, (VIEWPORT.width - 36) / cw, (VIEWPORT.height - 60) / ch);
+    const card = this.add.container(VIEWPORT.centerX, VIEWPORT.centerY + 24);
     container.add(card);
+
+    const onResize = () => {
+      if (!container.scene) return;
+      scrim.setPosition(VIEWPORT.centerX, VIEWPORT.centerY);
+      scrim.setSize(VIEWPORT.width, VIEWPORT.height);
+      card.setPosition(VIEWPORT.centerX, VIEWPORT.centerY + 24);
+      card.setScale(fitScale());
+    };
+    this.scale.on(Phaser.Scale.Events.RESIZE, onResize);
+    container.once(Phaser.GameObjects.Events.DESTROY, () => {
+      this.scale.off(Phaser.Scale.Events.RESIZE, onResize);
+    });
 
     // Carved oak + golden rim celebration plaque
     const frame = this.add.graphics();
@@ -1366,10 +1451,11 @@ export class VillageScene extends Phaser.Scene {
       );
     }
 
-    card.setScale(0.76).setAlpha(0);
+    const targetScale = fitScale();
+    card.setScale(0.76 * targetScale).setAlpha(0);
     this.tweens.add({
       targets: card,
-      scale: 1,
+      scale: targetScale,
       alpha: 1,
       duration: 240,
       ease: 'Back.easeOut',

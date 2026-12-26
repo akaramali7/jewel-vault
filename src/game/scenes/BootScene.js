@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { ASSET_KEYS, ASSET_PATHS, FONTS, GAME_HEIGHT, GAME_WIDTH } from '../config/gameConfig.js';
+import { ASSET_KEYS, ASSET_PATHS, FONTS, VIEWPORT } from '../config/gameConfig.js';
 import { generateAllProceduralTextures } from '../assets/JewelArt.js';
 import { ensureVillageTextures, ensureWorldMapTextures } from '../assets/VillageArt.js';
 import { piAuth } from '../core/PiAuth.js';
@@ -16,7 +16,7 @@ export class BootScene extends Phaser.Scene {
 
   preload() {
     const loadingText = this.add
-      .text(GAME_WIDTH / 2, GAME_HEIGHT / 2, 'Loading Jewel Vault…', {
+      .text(VIEWPORT.centerX, VIEWPORT.centerY, 'Loading Jewel Vault…', {
         fontFamily: FONTS.ui,
         fontSize: '26px',
         fontStyle: '700',
@@ -26,7 +26,15 @@ export class BootScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
 
+    const onResize = () => {
+      if (loadingText && loadingText.active) {
+        loadingText.setPosition(VIEWPORT.centerX, VIEWPORT.centerY);
+      }
+    };
+    this.scale.on(Phaser.Scale.Events.RESIZE, onResize);
+
     this.load.on('complete', () => {
+      this.scale.off(Phaser.Scale.Events.RESIZE, onResize);
       loadingText.destroy();
     });
 
