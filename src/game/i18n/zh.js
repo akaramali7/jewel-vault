@@ -182,6 +182,7 @@ export default {
     village: '村庄',
     tryAgain: '再试一次',
     buyMoves: '+5 步 · 0.1 Pi',
+    comingSoon: '即将推出',
     connecting: '连接中…',
     checkingSignIn: '正在检查 Pi 登录…',
     processing: '处理中…',

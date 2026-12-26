@@ -348,6 +348,8 @@ const envSandbox =
     ? import.meta.env.VITE_PI_SANDBOX
     : undefined;
 
+export const PAYMENTS_ENABLED = false;
+
 export const PI_CONFIG = {
   version: '2.0',
   sandbox: String(envSandbox ?? 'true').toLowerCase() !== 'false',

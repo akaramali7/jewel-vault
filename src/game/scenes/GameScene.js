@@ -6,6 +6,7 @@ import {
   fitCoverSprite,
   FONTS,
   JEWEL_TYPES,
+  PAYMENTS_ENABLED,
   SCORING,
   SPECIAL_TYPES,
   TIMINGS,
@@ -3866,24 +3867,35 @@ export class GameScene extends Phaser.Scene {
     return btn;
   }
 
-  _makePiPaymentButton(x, y, w, h, label, onClick) {
+  _makePiPaymentButton(x, y, w, h, label, onClick, enabled = true) {
     const btn = this.add.container(x, y);
     const g = this.add.graphics();
-    g.fillStyle(0x2a0f44, 1);
-    g.fillRoundedRect(-w / 2, -h / 2 + 5, w, h, 20);
-    g.fillGradientStyle(0x7c3eb5, 0x7c3eb5, 0x4b1d78, 0x4b1d78, 1);
-    g.fillRoundedRect(-w / 2, -h / 2, w, h, 20);
-    g.fillStyle(0xffffff, 0.22);
-    g.fillRoundedRect(-w / 2 + 12, -h / 2 + 6, w - 24, 18, 9);
-    g.lineStyle(3, 0xf2c94c, 0.96);
-    g.strokeRoundedRect(-w / 2 + 2, -h / 2 + 2, w - 4, h - 4, 18);
+    if (enabled) {
+      g.fillStyle(0x2a0f44, 1);
+      g.fillRoundedRect(-w / 2, -h / 2 + 5, w, h, 20);
+      g.fillGradientStyle(0x7c3eb5, 0x7c3eb5, 0x4b1d78, 0x4b1d78, 1);
+      g.fillRoundedRect(-w / 2, -h / 2, w, h, 20);
+      g.fillStyle(0xffffff, 0.22);
+      g.fillRoundedRect(-w / 2 + 12, -h / 2 + 6, w - 24, 18, 9);
+      g.lineStyle(3, 0xf2c94c, 0.96);
+      g.strokeRoundedRect(-w / 2 + 2, -h / 2 + 2, w - 4, h - 4, 18);
+    } else {
+      g.fillStyle(0x3b3532, 1);
+      g.fillRoundedRect(-w / 2, -h / 2 + 5, w, h, 20);
+      g.fillGradientStyle(0x7f7873, 0x7f7873, 0x5d5753, 0x5d5753, 1);
+      g.fillRoundedRect(-w / 2, -h / 2, w, h, 20);
+      g.fillStyle(0xffffff, 0.12);
+      g.fillRoundedRect(-w / 2 + 12, -h / 2 + 6, w - 24, 18, 9);
+      g.lineStyle(3, 0xb8b0a8, 0.72);
+      g.strokeRoundedRect(-w / 2 + 2, -h / 2 + 2, w - 4, h - 4, 18);
+    }
     btn.add(g);
 
     const coinX = -w / 2 + 34;
     const coin = this.add.graphics();
-    coin.fillStyle(0xf2c94c, 1);
+    coin.fillStyle(enabled ? 0xf2c94c : 0xa39b92, 1);
     coin.fillCircle(coinX, 0, 18);
-    coin.lineStyle(2, 0xfff3c2, 0.95);
+    coin.lineStyle(2, enabled ? 0xfff3c2 : 0xd1cac3, enabled ? 0.95 : 0.7);
     coin.strokeCircle(coinX, 0, 17);
     btn.add(coin);
 
@@ -3893,7 +3905,7 @@ export class GameScene extends Phaser.Scene {
           fontFamily: 'Georgia, serif',
           fontSize: '23px',
           fontStyle: '700',
-          color: '#431a66',
+          color: enabled ? '#431a66' : '#4a4541',
         })
         .setOrigin(0.5)
     );
@@ -3903,24 +3915,28 @@ export class GameScene extends Phaser.Scene {
         fontFamily: FONTS.ui,
         fontSize: '24px',
         fontStyle: '800',
-        color: '#fff8e7',
-        stroke: '#2c1045',
+        color: enabled ? '#fff8e7' : '#e6dfd8',
+        stroke: enabled ? '#2c1045' : '#3a3531',
         strokeThickness: 4,
       })
       .setOrigin(0.5);
     fitText(labelText, w - 92, 14);
     btn.add(labelText);
 
-    const hit = this.add.rectangle(0, 0, w, h, 0x000000, 0.001).setInteractive({ useHandCursor: true });
-    hit.on('pointerdown', () => this.tweens.add({ targets: btn, scale: 0.95, duration: 70 }));
-    hit.on('pointerup', () => {
-      this.tweens.add({ targets: btn, scale: 1, duration: 85 });
-      this.soundMgr.unlock();
-      this.soundMgr.playSelect();
-      onClick();
-    });
-    hit.on('pointerout', () => this.tweens.add({ targets: btn, scale: 1, duration: 85 }));
+    const hit = this.add.rectangle(0, 0, w, h, 0x000000, 0.001);
+    if (enabled) {
+      hit.setInteractive({ useHandCursor: true });
+      hit.on('pointerdown', () => this.tweens.add({ targets: btn, scale: 0.95, duration: 70 }));
+      hit.on('pointerup', () => {
+        this.tweens.add({ targets: btn, scale: 1, duration: 85 });
+        this.soundMgr.unlock();
+        this.soundMgr.playSelect();
+        onClick();
+      });
+      hit.on('pointerout', () => this.tweens.add({ targets: btn, scale: 1, duration: 85 }));
+    }
     btn.add(hit);
+    if (!enabled) btn.setAlpha(0.88);
 
     btn.setData('labelText', labelText);
     btn.setData('hit', hit);
@@ -4277,7 +4293,7 @@ export class GameScene extends Phaser.Scene {
       };
 
       const handleBuyExtraMoves = async () => {
-        if (paymentBusy || movesGranted) return;
+        if (!PAYMENTS_ENABLED || paymentBusy || movesGranted) return;
         setBusyUi(true, t('game.connecting'), t('game.checkingSignIn'), false);
 
         if (!piAuth.isSessionAuthenticated()) {
@@ -4348,8 +4364,17 @@ export class GameScene extends Phaser.Scene {
         }
       };
 
-      // Always shown directly above "Try Again" on the Out of Moves screen (no config flag hides it).
-      piBtn = this._makePiPaymentButton(0, ch / 2 - 216, 344, 68, t('game.buyMoves'), handleBuyExtraMoves);
+      // Always shown directly above "Try Again" on the Out of Moves screen.
+      // Disabled and labeled "Coming soon" while PAYMENTS_ENABLED is false.
+      piBtn = this._makePiPaymentButton(
+        0,
+        ch / 2 - 216,
+        344,
+        68,
+        PAYMENTS_ENABLED ? t('game.buyMoves') : t('game.comingSoon'),
+        handleBuyExtraMoves,
+        PAYMENTS_ENABLED
+      );
       card.add(piBtn);
 
       const tryAgainBtn = this._makeModalButton(0, ch / 2 - 134, 290, 64, t('game.tryAgain'), true, false, () => {

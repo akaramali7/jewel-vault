@@ -182,6 +182,7 @@ export default {
     village: 'القرية',
     tryAgain: 'حاول مجدداً',
     buyMoves: '+5 حركات · \u20660.1 Pi\u2069',
+    comingSoon: 'قريباً',
     connecting: 'جارٍ الاتصال…',
     checkingSignIn: 'جارٍ التحقق من حساب Pi…',
     processing: 'جارٍ المعالجة…',

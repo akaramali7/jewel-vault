@@ -182,6 +182,7 @@ export default {
     village: 'Village',
     tryAgain: 'Réessayer',
     buyMoves: '+5 coups · 0.1 Pi',
+    comingSoon: 'Bientôt',
     connecting: 'Connexion…',
     checkingSignIn: 'Vérification Pi…',
     processing: 'En cours…',

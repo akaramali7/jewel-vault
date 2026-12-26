@@ -182,6 +182,7 @@ export default {
     village: 'Làng',
     tryAgain: 'Thử lại',
     buyMoves: '+5 lượt · 0.1 Pi',
+    comingSoon: 'Sắp ra mắt',
     connecting: 'Đang kết nối…',
     checkingSignIn: 'Đang kiểm tra Pi…',
     processing: 'Đang xử lý…',
