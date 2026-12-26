@@ -33,7 +33,7 @@ export default defineConfig(() => {
           server.middlewares.use(async (req, res, next) => {
             const url = req.url || '';
             if (!url.startsWith('/api/')) return next();
-            const cleanPath = url.split('?')[0].replace('/api/', '');
+            const cleanPath = url.split('?')[0].replace(/^\/api\/?/, '').replace(/\/+$/, '');
             try {
               let handlerModule: any;
               if (cleanPath === 'approve') handlerModule = await server.ssrLoadModule('/api/approve.ts');

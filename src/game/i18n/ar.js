@@ -203,6 +203,8 @@ export default {
     paymentCancelled: 'تم إلغاء الدفع.',
     paymentFailed: 'فشل الدفع. حاول مجدداً.',
     paymentStartFailed: 'تعذر بدء الدفع عبر Pi.',
+    walletMisconfigured: 'الدفع غير مهيأ بعد. يرجى ربط محفظة التطبيق والمحاولة لاحقاً.',
+    paymentNotFound: 'تعذر العثور على الدفع. لم يتم خصم أي Pi — حاول مجدداً.',
     signInBusy: 'تسجيل الدخول قيد التنفيذ بالفعل.',
     sdkAuthUnavailable: 'افتح متصفح Pi لتسجيل الدخول — يمكنك اللعب كضيف.',
     readUsernameFailed: 'تعذر قراءة اسم مستخدم Pi. حاول مجدداً.',

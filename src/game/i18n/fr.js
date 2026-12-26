@@ -203,6 +203,8 @@ export default {
     paymentCancelled: 'Paiement annulé.',
     paymentFailed: 'Paiement échoué. Réessayez.',
     paymentStartFailed: 'Impossible de lancer le paiement.',
+    walletMisconfigured: 'Les paiements ne sont pas encore configurés. Connectez le portefeuille de l’app.',
+    paymentNotFound: 'Paiement introuvable. Aucun Pi débité — réessayez.',
     signInBusy: 'Connexion déjà en cours.',
     sdkAuthUnavailable: 'Ouvrez Pi Browser pour vous connecter.',
     readUsernameFailed: 'Nom Pi introuvable. Réessayez.',

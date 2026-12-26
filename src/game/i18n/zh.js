@@ -203,6 +203,8 @@ export default {
     paymentCancelled: '支付已取消。',
     paymentFailed: '支付失败，请重试。',
     paymentStartFailed: '无法发起 Pi 支付。',
+    walletMisconfigured: '支付尚未配置完成，请先连接应用钱包后再试。',
+    paymentNotFound: '未找到该笔支付，未扣款 — 请重试。',
     signInBusy: '正在登录中，请稍候。',
     sdkAuthUnavailable: '请在 Pi 浏览器中登录 — 游客可随时游玩。',
     readUsernameFailed: '无法读取 Pi 用户名，请重试。',

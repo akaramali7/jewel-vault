@@ -2735,15 +2735,22 @@ export class GameScene extends Phaser.Scene {
         this._clearMossAt(row, col);
       }
 
-      // If this cell IS a chest caught directly inside a blast wave, damage it!
-      if ((val === CELL_TYPES.CHEST || val === CELL_TYPES.HEAVY_CHEST) && !hitChests.has(key)) {
-        hitChests.add(key);
-        const opened = this._damageChestAt(row, col);
-        if (opened && !touchedCols.has(col)) {
-          touchedCols.add(col);
-          this.colBusy[col] += 1;
+      // If this cell IS a chest caught directly inside a blast wave, damage it once and ALWAYS skip jewel removal!
+      if (val === CELL_TYPES.CHEST || val === CELL_TYPES.HEAVY_CHEST) {
+        if (!hitChests.has(key)) {
+          hitChests.add(key);
+          const opened = this._damageChestAt(row, col);
+          if (opened && !touchedCols.has(col)) {
+            touchedCols.add(col);
+            this.colBusy[col] += 1;
+          }
         }
-        return; // Don't destroy chest sprite like a jewel
+        return; // Never destroy chest sprite like a jewel, even if a neighbor already hit it in this wave
+      }
+
+      // Skip empty/stone/crown cells (including chests already opened earlier in this wave)
+      if (val === CELL_TYPES.STONE || val === CELL_TYPES.CROWN || val === null) {
+        return;
       }
 
       // Orthogonal neighbors for Chests & Wild Moss
@@ -2813,8 +2820,16 @@ export class GameScene extends Phaser.Scene {
         return;
       }
 
-      // Skip stone/crown safely
-      if (val === CELL_TYPES.STONE || val === CELL_TYPES.CROWN || val === null) return;
+      // Skip stone/crown/chest safely
+      if (
+        val === CELL_TYPES.STONE ||
+        val === CELL_TYPES.CROWN ||
+        val === CELL_TYPES.CHEST ||
+        val === CELL_TYPES.HEAVY_CHEST ||
+        val === null
+      ) {
+        return;
+      }
 
       const jewelSpec = JEWEL_TYPES[val] || JEWEL_TYPES[0];
       const sprite = this.sprites[row][col];
@@ -3144,11 +3159,12 @@ export class GameScene extends Phaser.Scene {
     const cellVal = this.engine.grid[r][c];
     if (cellVal !== CELL_TYPES.CHEST && cellVal !== CELL_TYPES.HEAVY_CHEST) return false;
 
-    this.engine.chestHp[r][c] = Math.max(0, (this.engine.chestHp[r][c] || 1) - 1);
+    const isHeavy = cellVal === CELL_TYPES.HEAVY_CHEST;
+    const prevHp = this.engine.chestHp[r][c] > 0 ? this.engine.chestHp[r][c] : (isHeavy ? 3 : 2);
+    this.engine.chestHp[r][c] = Math.max(0, prevHp - 1);
     const hp = this.engine.chestHp[r][c];
     const sprite = this.sprites[r][c];
     const center = this._cellCenter(r, c);
-    const isHeavy = cellVal === CELL_TYPES.HEAVY_CHEST;
 
     if (hp <= 0) {
       this.engine.grid[r][c] = null;
@@ -4227,6 +4243,7 @@ export class GameScene extends Phaser.Scene {
       }
     } else if (showPiExtraMoves) {
       let paymentBusy = false;
+      let movesGranted = false;
       const statusText = this.add
         .text(0, 14, '', {
           fontFamily: FONTS.ui,
@@ -4260,7 +4277,7 @@ export class GameScene extends Phaser.Scene {
       };
 
       const handleBuyExtraMoves = async () => {
-        if (paymentBusy) return;
+        if (paymentBusy || movesGranted) return;
         setBusyUi(true, t('game.connecting'), t('game.checkingSignIn'), false);
 
         if (!piAuth.isSessionAuthenticated()) {
@@ -4307,8 +4324,15 @@ export class GameScene extends Phaser.Scene {
           return;
         }
 
-        // Add 5 moves and resume the level ONLY after server completion succeeds.
+        // Add 5 moves and resume the level ONLY after server completion succeeds, once per payment.
+        if (movesGranted || (payRes.paymentId && piAuth.hasGrantedPayment(payRes.paymentId))) {
+          setBusyUi(false, t('game.buyMoves'), t('piErrors.paymentFailed'), true);
+          return;
+        }
+
         if (this.runId === modalRunId && this.sys && this.sys.isActive()) {
+          movesGranted = true;
+          if (payRes.paymentId) piAuth.markPaymentGranted(payRes.paymentId);
           if (this.lifeChargedThisRun) {
             this.lifeChargedThisRun = false;
             progressStore.refundLife();

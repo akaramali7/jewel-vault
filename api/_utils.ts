@@ -83,7 +83,7 @@ export function sendJson(res: ServerResponse, statusCode: number, payload: any, 
 
 export async function callPiApi(endpoint: string, method: string = 'GET', bodyData?: any) {
   const apiKey = process.env.PI_API_KEY;
-  const baseUrl = process.env.PI_API_URL || 'https://api.minepi.com/v2';
+  const baseUrl = (process.env.PI_API_URL || 'https://api.minepi.com/v2').replace(/\/+$/, '');
   const url = `${baseUrl}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
 
   if (!apiKey) {

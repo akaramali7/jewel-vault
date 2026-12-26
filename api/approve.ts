@@ -39,11 +39,14 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     }, req);
   } catch (err: any) {
     const status = err.status || 500;
+    const isNotFound = status === 404;
     sendJson(res, status, {
       success: false,
-      error: 'Approval Failed',
-      message: err.message || 'Failed to approve payment with Pi Network.',
-      details: err.details || null,
+      code: isNotFound ? 'payment_not_found' : 'approve_failed',
+      error: isNotFound ? 'Payment Not Found' : 'Approval Failed',
+      message: isNotFound
+        ? 'Payment could not be found on Pi Network.'
+        : 'Failed to approve payment with Pi Network.',
     }, req);
   }
 }

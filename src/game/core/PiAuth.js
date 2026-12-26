@@ -3,6 +3,8 @@ import { t } from '../i18n/index.js';
 
 const USER_STORAGE_KEY = 'jewel_vault_pi_user_v1';
 const PENDING_PAYMENT_KEY = 'jewel_vault_pending_pi_payment_v1';
+const GRANTED_PAYMENTS_KEY = 'jewel_vault_granted_payments_v1';
+const MAX_GRANTED_PAYMENTS = 100;
 const PI_SCOPES = ['username', 'payments'];
 
 function extractErrorMessage(err, fallback = t('piErrors.generic')) {
@@ -13,13 +15,43 @@ function extractErrorMessage(err, fallback = t('piErrors.generic')) {
   return fallback;
 }
 
+function formatPaymentError(err, fallbackKey = 'piErrors.paymentFailed', httpStatus = 0) {
+  const raw = extractErrorMessage(err, '');
+  const lower = raw.toLowerCase();
+  const code = typeof err?.code === 'string' ? err.code.toLowerCase() : '';
+  const status = httpStatus || err?.status || err?.response?.status || 0;
+
+  if (lower.includes('wallet') && lower.includes('misconfigur')) {
+    return t('piErrors.walletMisconfigured');
+  }
+  if (lower.includes('cancel')) {
+    return t('piErrors.paymentCancelled');
+  }
+  if (
+    status === 404 ||
+    code === 'payment_not_found' ||
+    /status code 404|http 404|\b404\b|not found/i.test(lower)
+  ) {
+    return t('piErrors.paymentNotFound');
+  }
+  if (
+    /request failed with status code|network error|failed to fetch|pi api returned status/i.test(lower)
+  ) {
+    return t(fallbackKey);
+  }
+  if (!raw) {
+    return t(fallbackKey);
+  }
+  return t(fallbackKey);
+}
+
 async function readJsonSafe(res) {
   const text = await res.text();
   if (!text) return {};
   try {
     return JSON.parse(text);
   } catch {
-    return { message: text.slice(0, 160) };
+    return {};
   }
 }
 
@@ -36,6 +68,7 @@ class PiAuthService {
     this.autoAuthAttempted = false;
     this.user = this._loadStoredUser();
     this.lastIncompletePayment = this._loadPendingPayment();
+    this.grantedPayments = this._loadGrantedPayments();
     this.lastError = '';
     this.listeners = new Set();
   }
@@ -122,6 +155,46 @@ class PiAuthService {
     }
   }
 
+  _loadGrantedPayments() {
+    const storage = this._getStorage();
+    if (!storage) return new Set();
+    try {
+      const raw = storage.getItem(GRANTED_PAYMENTS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(parsed)) return new Set();
+      return new Set(parsed.filter((id) => typeof id === 'string' && id.trim()));
+    } catch {
+      return new Set();
+    }
+  }
+
+  _saveGrantedPayments() {
+    const storage = this._getStorage();
+    if (!storage) return;
+    try {
+      const list = Array.from(this.grantedPayments).slice(-MAX_GRANTED_PAYMENTS);
+      storage.setItem(GRANTED_PAYMENTS_KEY, JSON.stringify(list));
+    } catch {
+      // Ignore storage restrictions.
+    }
+  }
+
+  hasGrantedPayment(paymentId) {
+    if (typeof paymentId !== 'string' || !paymentId.trim()) return false;
+    return this.grantedPayments.has(paymentId.trim());
+  }
+
+  markPaymentGranted(paymentId) {
+    if (typeof paymentId !== 'string' || !paymentId.trim()) return;
+    const clean = paymentId.trim();
+    this.grantedPayments.add(clean);
+    if (this.grantedPayments.size > MAX_GRANTED_PAYMENTS) {
+      const trimmed = Array.from(this.grantedPayments).slice(-MAX_GRANTED_PAYMENTS);
+      this.grantedPayments = new Set(trimmed);
+    }
+    this._saveGrantedPayments();
+  }
+
   _notify() {
     const snapshot = this.getState();
     this.listeners.forEach((fn) => {
@@ -206,7 +279,11 @@ class PiAuthService {
       })
         .then((res) => (res.ok ? readJsonSafe(res) : null))
         .then((data) => {
-          if (data && data.success && (data.status === 'completed' || data.status === 'cancelled')) {
+          if (
+            data &&
+            data.success &&
+            (data.status === 'completed' || data.status === 'cancelled' || data.status === 'not_found')
+          ) {
             this.clearIncompletePayment();
           }
         })
@@ -274,19 +351,18 @@ class PiAuthService {
               });
               const data = await readJsonSafe(res);
               if (!res.ok || data?.success === false) {
-                const msg = extractErrorMessage(
-                  data,
-                  t('piErrors.approveFailed', { status: res.status })
-                );
+                const msg = formatPaymentError(data, 'piErrors.paymentFailed', res.status);
+                console.warn('[PiPayment] approve failed', res.status, data?.code || data?.error || '');
                 if (userCallbacks.onError) userCallbacks.onError(new Error(msg));
-                finish({ ok: false, stage: 'approve', message: msg, error: msg, paymentId });
+                finish({ ok: false, stage: 'approve', status: res.status, message: msg, error: msg, paymentId });
                 return;
               }
               if (userCallbacks.onReadyForServerApproval) {
                 userCallbacks.onReadyForServerApproval(paymentId, data);
               }
             } catch (err) {
-              const msg = extractErrorMessage(err, t('piErrors.approveNetwork'));
+              const msg = formatPaymentError(err, 'piErrors.approveNetwork');
+              console.warn('[PiPayment] approve network error');
               if (userCallbacks.onError) userCallbacks.onError(err);
               finish({ ok: false, stage: 'approve', message: msg, error: err, paymentId });
             }
@@ -301,12 +377,10 @@ class PiAuthService {
               });
               const data = await readJsonSafe(res);
               if (!res.ok || data?.success !== true) {
-                const msg = extractErrorMessage(
-                  data,
-                  t('piErrors.completeFailed', { status: res.status })
-                );
+                const msg = formatPaymentError(data, 'piErrors.paymentFailed', res.status);
+                console.warn('[PiPayment] complete failed', res.status, data?.code || data?.error || '');
                 if (userCallbacks.onError) userCallbacks.onError(new Error(msg));
-                finish({ ok: false, stage: 'complete', message: msg, error: msg, paymentId, txid });
+                finish({ ok: false, stage: 'complete', status: res.status, message: msg, error: msg, paymentId, txid });
                 return;
               }
               if (userCallbacks.onReadyForServerCompletion) {
@@ -314,7 +388,8 @@ class PiAuthService {
               }
               finish({ ok: true, paymentId, txid, result: data });
             } catch (err) {
-              const msg = extractErrorMessage(err, t('piErrors.completeNetwork'));
+              const msg = formatPaymentError(err, 'piErrors.completeNetwork');
+              console.warn('[PiPayment] complete network error');
               if (userCallbacks.onError) userCallbacks.onError(err);
               finish({ ok: false, stage: 'complete', message: msg, error: err, paymentId, txid });
             }
@@ -324,13 +399,17 @@ class PiAuthService {
             finish({ ok: false, cancelled: true, message: t('piErrors.paymentCancelled'), paymentId });
           },
           onError: (error, payment) => {
-            const msg = extractErrorMessage(error, t('piErrors.paymentFailed'));
+            const msg = formatPaymentError(error, 'piErrors.paymentFailed');
+            console.warn('[PiPayment] sdk error', error?.response?.status || error?.status || '');
+            if (payment && payment.identifier && (payment.status?.transaction_verified || payment.transaction?.txid)) {
+              this.handleIncompletePayment(payment);
+            }
             if (userCallbacks.onError) userCallbacks.onError(error, payment);
             finish({ ok: false, stage: 'sdk', message: msg, error, payment });
           },
         });
       } catch (err) {
-        const msg = extractErrorMessage(err, t('piErrors.paymentStartFailed'));
+        const msg = formatPaymentError(err, 'piErrors.paymentStartFailed');
         finish({ ok: false, stage: 'sdk', message: msg, error: err });
       }
     });

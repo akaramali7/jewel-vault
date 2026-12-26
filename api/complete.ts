@@ -45,11 +45,37 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     }, req);
   } catch (err: any) {
     const status = err.status || 500;
+    if (status === 400 || status === 409) {
+      try {
+        const body = await parseBody(req);
+        const paymentId = typeof body.paymentId === 'string' ? body.paymentId.trim() : '';
+        const txid = typeof body.txid === 'string' ? body.txid.trim() : '';
+        if (isValidPiIdentifier(paymentId)) {
+          const check = await callPiApi(`/payments/${encodeURIComponent(paymentId)}`, 'GET');
+          if (check?.status?.developer_completed) {
+            sendJson(res, 200, {
+              success: true,
+              paymentId,
+              txid: txid || check?.transaction?.txid || '',
+              status: 'completed',
+              alreadyCompleted: true,
+              result: check,
+            }, req);
+            return;
+          }
+        }
+      } catch {
+        // Fall through to structured error response below.
+      }
+    }
+    const isNotFound = status === 404;
     sendJson(res, status, {
       success: false,
-      error: 'Completion Failed',
-      message: err.message || 'Failed to complete payment with Pi Network.',
-      details: err.details || null,
+      code: isNotFound ? 'payment_not_found' : 'complete_failed',
+      error: isNotFound ? 'Payment Not Found' : 'Completion Failed',
+      message: isNotFound
+        ? 'Payment could not be found on Pi Network.'
+        : 'Failed to complete payment with Pi Network.',
     }, req);
   }
 }

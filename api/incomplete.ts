@@ -36,29 +36,47 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     // 1. Fetch payment current status from Pi Platform API: GET /v2/payments/{paymentId}
     const currentPayment = await callPiApi(`/payments/${encodeURIComponent(paymentId)}`, 'GET');
 
+    if (currentPayment?.sandboxMock) {
+      sendJson(res, 200, {
+        success: true,
+        paymentId,
+        status: 'recovered',
+        payment: currentPayment,
+      }, req);
+      return;
+    }
+
     // 2. Check current status
-    // If user has paid and txid exists on Pi side but status is not completed, complete it
     const txid = currentPayment?.transaction?.txid || payment?.transaction?.txid || payment?.txid;
     let finalResult = currentPayment;
 
-    if (currentPayment?.status?.user_cancelled) {
+    if (currentPayment?.status?.user_cancelled || currentPayment?.status?.cancelled) {
       sendJson(res, 200, {
         success: true,
         paymentId,
         status: 'cancelled',
-        message: 'Payment was cancelled by user.',
+        message: 'Payment was cancelled.',
+        payment: currentPayment,
+      }, req);
+      return;
+    }
+
+    if (currentPayment?.status?.developer_completed) {
+      sendJson(res, 200, {
+        success: true,
+        paymentId,
+        status: 'completed',
+        alreadyCompleted: true,
         payment: currentPayment,
       }, req);
       return;
     }
 
     if (!currentPayment?.status?.developer_approved) {
-      // Approve if not yet approved
       await callPiApi(`/payments/${encodeURIComponent(paymentId)}/approve`, 'POST');
     }
 
     if (txid && !currentPayment?.status?.developer_completed) {
-      // Complete with txid
       finalResult = await callPiApi(
         `/payments/${encodeURIComponent(paymentId)}/complete`,
         'POST',
@@ -74,11 +92,19 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     }, req);
   } catch (err: any) {
     const status = err.status || 500;
+    if (status === 404) {
+      sendJson(res, 200, {
+        success: true,
+        status: 'not_found',
+        message: 'Payment record no longer exists on Pi Network.',
+      }, req);
+      return;
+    }
     sendJson(res, status, {
       success: false,
+      code: 'incomplete_failed',
       error: 'Incomplete Payment Resolution Failed',
-      message: err.message || 'Could not resolve incomplete payment with Pi Network.',
-      details: err.details || null,
+      message: 'Could not resolve incomplete payment with Pi Network.',
     }, req);
   }
 }

@@ -203,6 +203,8 @@ export default {
     paymentCancelled: 'Payment cancelled.',
     paymentFailed: 'Payment failed. Please try again.',
     paymentStartFailed: 'Could not start Pi payment.',
+    walletMisconfigured: 'Payments are not set up yet. Please connect the app wallet and try again later.',
+    paymentNotFound: 'Payment could not be found. No Pi was charged — please try again.',
     signInBusy: 'Sign-in already in progress.',
     sdkAuthUnavailable: 'Open in Pi Browser to sign in — guests can play anytime.',
     readUsernameFailed: 'Could not read your Pi username. Please try again.',

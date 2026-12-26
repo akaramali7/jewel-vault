@@ -203,6 +203,8 @@ export default {
     paymentCancelled: 'Đã hủy thanh toán.',
     paymentFailed: 'Thanh toán thất bại. Thử lại nhé.',
     paymentStartFailed: 'Không thể bắt đầu thanh toán Pi.',
+    walletMisconfigured: 'Chưa thiết lập thanh toán. Vui lòng kết nối ví ứng dụng và thử lại sau.',
+    paymentNotFound: 'Không tìm thấy giao dịch. Chưa trừ Pi — vui lòng thử lại.',
     signInBusy: 'Đang đăng nhập, vui lòng đợi.',
     sdkAuthUnavailable: 'Mở Pi Browser để đăng nhập — có thể chơi khách.',
     readUsernameFailed: 'Không đọc được tên Pi. Thử lại nhé.',
