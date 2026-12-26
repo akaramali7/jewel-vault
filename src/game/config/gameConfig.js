@@ -3,6 +3,8 @@
  * Keeping all tuning values here makes adding new levels and mechanics effortless.
  */
 
+import { getFontFamily } from '../i18n/index.js';
+
 export const GAME_WIDTH = 720;
 export const GAME_HEIGHT = 1280;
 export const MIN_VIEWPORT_HEIGHT = 1140;
@@ -331,8 +333,12 @@ export const SPAWN_TUNING = {
 };
 
 export const FONTS = {
-  display: '"Fraunces", Georgia, serif',
-  ui: '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif',
+  get display() {
+    return getFontFamily('display');
+  },
+  get ui() {
+    return getFontFamily('ui');
+  },
 };
 
 const envSandbox =

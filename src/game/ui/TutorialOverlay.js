@@ -6,6 +6,7 @@ import {
   VIEWPORT,
 } from '../config/gameConfig.js';
 import { progressStore } from '../core/ProgressStore.js';
+import { fitText, getChapterTitle, t } from '../i18n/index.js';
 
 export const TUTORIAL_DEFINITIONS = {
   match3: {
@@ -186,7 +187,7 @@ export function showPreLevelModal(scene, level, onStart, onBack) {
   card.add(plate);
 
   // Title: LEVEL X or Daily Challenge
-  const titleStr = level.isDaily ? 'Daily Challenge' : `Level ${level.id}`;
+  const titleStr = level.isDaily ? t('daily.title') : t('common.level', { n: level.id });
   const title = scene.add
     .text(0, -ch / 2 + 62, titleStr, {
       fontFamily: FONTS.display,
@@ -195,23 +196,28 @@ export function showPreLevelModal(scene, level, onStart, onBack) {
       color: '#4e280c',
     })
     .setOrigin(0.5);
+  fitText(title, cw - 150, 24);
   card.add(title);
 
+  const subStr = level.isDaily
+    ? (level.dailyTwistId ? t(`daily.twists.${level.dailyTwistId}.title`) : (level.chapterTitle || level.name))
+    : (level.chapterNum ? getChapterTitle(level.chapterNum) : (level.chapterTitle || level.name));
   const sub = scene.add
-    .text(0, -ch / 2 + 100, level.chapterTitle || level.name, {
+    .text(0, -ch / 2 + 100, subStr, {
       fontFamily: FONTS.ui,
       fontSize: '18px',
       fontStyle: '800',
       color: '#8a5c31',
     })
     .setOrigin(0.5);
+  fitText(sub, cw - 90, 13);
   card.add(sub);
 
   const prevBestStars = !level.isDaily ? progressStore.getStars(level.id) : 0;
   if (prevBestStars > 0) {
     const bestRow = scene.add.container(0, -ch / 2 + 128);
     const bestLbl = scene.add
-      .text(-36, 0, 'BEST:', {
+      .text(-36, 0, t('common.best'), {
         fontFamily: FONTS.ui,
         fontSize: '13px',
         fontStyle: '800',
@@ -254,14 +260,14 @@ export function showPreLevelModal(scene, level, onStart, onBack) {
 
   // GOALS Strip
   const goalHeader = scene.add
-    .text(0, -ch / 2 + 156, 'TARGET GOALS', {
+    .text(0, -ch / 2 + 156, t('common.targetGoals'), {
       fontFamily: FONTS.ui,
       fontSize: '14.5px',
       fontStyle: '800',
       color: '#8b5a2b',
-      letterSpacing: 1,
     })
     .setOrigin(0.5);
+  fitText(goalHeader, cw - 80, 11);
   card.add(goalHeader);
 
   const goalBoxY = -ch / 2 + 226;
@@ -289,26 +295,26 @@ export function showPreLevelModal(scene, level, onStart, onBack) {
     let label = '';
     if (g.type === 'score') {
       icon = scene.add.image(-gw / 2 + 38, 0, ASSET_KEYS.star).setDisplaySize(48, 48);
-      label = `${g.target.toLocaleString()} pts`;
+      label = `${g.target.toLocaleString()} ${t('common.goalUnits.pts')}`;
     } else if (g.type === 'collect') {
       const spec = JEWEL_TYPES[g.jewelType] || JEWEL_TYPES[0];
       icon = scene.add.image(-gw / 2 + 38, 0, spec.textureKey).setDisplaySize(48, 48);
-      label = `${g.target} Gems`;
+      label = `${g.target} ${t('common.goalUnits.gems')}`;
     } else if (g.type === 'ice') {
       icon = scene.add.image(-gw / 2 + 38, 0, ASSET_KEYS.ice1).setDisplaySize(48, 48);
-      label = `${g.target} Ice`;
+      label = `${g.target} ${t('common.goalUnits.ice')}`;
     } else if (g.type === 'chest') {
       icon = scene.add.image(-gw / 2 + 38, 0, ASSET_KEYS.chest2).setDisplaySize(48, 48);
-      label = `${g.target} Chests`;
+      label = `${g.target} ${t('common.goalUnits.chests')}`;
     } else if (g.type === 'crown') {
       icon = scene.add.image(-gw / 2 + 38, 0, ASSET_KEYS.crown).setDisplaySize(48, 48);
-      label = `${g.target} Crowns`;
+      label = `${g.target} ${t('common.goalUnits.crowns')}`;
     } else if (g.type === 'lock') {
       icon = scene.add.image(-gw / 2 + 38, 0, ASSET_KEYS.lock).setDisplaySize(48, 48);
-      label = `${g.target} Locks`;
+      label = `${g.target} ${t('common.goalUnits.locks')}`;
     } else if (g.type === 'moss') {
       icon = scene.add.image(-gw / 2 + 38, 0, ASSET_KEYS.moss).setDisplaySize(48, 48);
-      label = 'Clear Moss';
+      label = t('common.goalUnits.clearMoss');
     } else {
       icon = scene.add.image(-gw / 2 + 38, 0, ASSET_KEYS.star).setDisplaySize(48, 48);
       label = `${g.target}`;
@@ -323,6 +329,7 @@ export function showPreLevelModal(scene, level, onStart, onBack) {
         color: '#3d2008',
       })
       .setOrigin(0, 0.5);
+    fitText(txt, gw - 84, 12);
     gContainer.add(txt);
 
     card.add(gContainer);
@@ -346,14 +353,14 @@ export function showPreLevelModal(scene, level, onStart, onBack) {
   mBox.add(mBg);
 
   const mLabel = scene.add
-    .text(0, -14, level.isTimed ? 'TIME LIMIT' : 'MOVES', {
+    .text(0, -14, level.isTimed ? t('common.timeLimit') : t('common.moves'), {
       fontFamily: FONTS.ui,
       fontSize: '13px',
       fontStyle: '800',
       color: '#ffdfad',
-      letterSpacing: 1,
     })
     .setOrigin(0.5);
+  fitText(mLabel, mw - 24, 10);
   mBox.add(mLabel);
 
   const mNum = scene.add
@@ -397,7 +404,7 @@ export function showPreLevelModal(scene, level, onStart, onBack) {
   startBtn.add(tri);
 
   const sLabel = scene.add
-    .text(14, -1, 'Start', {
+    .text(14, -1, t('common.start'), {
       fontFamily: FONTS.ui,
       fontSize: '36px',
       fontStyle: '800',
@@ -406,6 +413,7 @@ export function showPreLevelModal(scene, level, onStart, onBack) {
       strokeThickness: 5,
     })
     .setOrigin(0.5);
+  fitText(sLabel, btnW - 96, 18);
   startBtn.add(sLabel);
 
   const hit = scene.add.rectangle(0, 0, btnW, btnH, 0x000000, 0.001).setInteractive({ useHandCursor: true });
@@ -514,13 +522,14 @@ export function showNewMechanicModal(scene, tutorialDef, onContinue) {
   ribbon.add(rbg);
 
   const rText = scene.add
-    .text(0, 0, 'NEW!', {
+    .text(0, 0, t('tutorial.newBadge'), {
       fontFamily: FONTS.ui,
       fontSize: '20px',
       fontStyle: '800',
       color: '#5c2d04',
     })
     .setOrigin(0.5);
+  fitText(rText, 128, 12);
   ribbon.add(rText);
   card.add(ribbon);
 
@@ -534,15 +543,20 @@ export function showNewMechanicModal(scene, tutorialDef, onContinue) {
     ease: 'Sine.easeInOut',
   });
 
-  // Feature Title
+  // Feature Title (localized from built-in table)
+  const tutKey = tutorialDef && tutorialDef.key;
+  const tutTitle = tutKey ? t(`tutorial.${tutKey}.title`) : tutorialDef.title;
+  const tutText = tutKey ? t(`tutorial.${tutKey}.text`) : tutorialDef.text;
+
   const title = scene.add
-    .text(0, -ch / 2 + 88, tutorialDef.title, {
+    .text(0, -ch / 2 + 88, tutTitle, {
       fontFamily: FONTS.display,
       fontSize: '36px',
       fontStyle: '700',
       color: '#4e280c',
     })
     .setOrigin(0.5);
+  fitText(title, cw - 72, 22);
   card.add(title);
 
   // Animated Visual Preview Stage
@@ -561,7 +575,7 @@ export function showNewMechanicModal(scene, tutorialDef, onContinue) {
 
   // Explanation Sentence (1 short sentence max)
   const desc = scene.add
-    .text(0, ch / 2 - 134, tutorialDef.text, {
+    .text(0, ch / 2 - 134, tutText, {
       fontFamily: FONTS.ui,
       fontSize: '18px',
       fontStyle: '700',
@@ -593,7 +607,7 @@ export function showNewMechanicModal(scene, tutorialDef, onContinue) {
   gotItBtn.add(bgBtn);
 
   const gLabel = scene.add
-    .text(0, -1, 'Got it!', {
+    .text(0, -1, t('common.gotIt'), {
       fontFamily: FONTS.ui,
       fontSize: '32px',
       fontStyle: '800',
@@ -602,6 +616,7 @@ export function showNewMechanicModal(scene, tutorialDef, onContinue) {
       strokeThickness: 5,
     })
     .setOrigin(0.5);
+  fitText(gLabel, btnW - 40, 18);
   gotItBtn.add(gLabel);
 
   const hit = scene.add.rectangle(0, 0, btnW, btnH, 0x000000, 0.001).setInteractive({ useHandCursor: true });

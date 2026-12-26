@@ -8,6 +8,7 @@ import { openDailyChallengeModal } from '../ui/DailyChallengeModal.js';
 import { createLivesPill, openOutOfHeartsModal } from '../ui/LivesUi.js';
 import { ensureMapChestTextures, openChestRewardModal } from '../ui/ChestRewardModal.js';
 import { soundManager } from '../assets/SoundManager.js';
+import { fitText, getChapterTitle, t } from '../i18n/index.js';
 import {
   ensureMapSpriteTextures,
   generateMeadowMapChunks,
@@ -237,18 +238,19 @@ export class MapScene extends Phaser.Scene {
 
       const sign = this.add.container(signX, signY).setVisible(false);
       sign.add(this.add.image(0, 0, 'map_sign_plaque'));
-      sign.add(
-        this.add
-          .text(0, -2, `Ch. ${Math.floor((chapter.start - 1) / 10) + 1}: ${chapter.title}`, {
-            fontFamily: FONTS.ui,
-            fontSize: '14px',
-            fontStyle: '800',
-            color: '#fff8e7',
-            stroke: '#4a260b',
-            strokeThickness: 3,
-          })
-          .setOrigin(0.5)
-      );
+      const chapterNum = Math.floor((chapter.start - 1) / 10) + 1;
+      const signTxt = this.add
+        .text(0, -2, t('common.chapterShort', { n: chapterNum, title: getChapterTitle(chapterNum) }), {
+          fontFamily: FONTS.ui,
+          fontSize: '14px',
+          fontStyle: '800',
+          color: '#fff8e7',
+          stroke: '#4a260b',
+          strokeThickness: 3,
+        })
+        .setOrigin(0.5);
+      fitText(signTxt, 210, 10);
+      sign.add(signTxt);
       this.signsLayer.add(sign);
       this.signEntries.push({
         container: sign,
@@ -492,7 +494,7 @@ export class MapScene extends Phaser.Scene {
     this.soundMgr.unlock();
     if (state === 'opened') {
       this.soundMgr.playSelect();
-      this._showChestHintBubble(entry, 'Claimed ✓');
+      this._showChestHintBubble(entry, t('common.claimed'));
       return;
     }
 
@@ -500,7 +502,7 @@ export class MapScene extends Phaser.Scene {
     this.tweens.killTweensOf(entry.container);
     entry.container.x = entry.x;
     this.tweens.add({ targets: entry.container, x: entry.x + 6, duration: 45, yoyo: true, repeat: 2 });
-    this._showChestHintBubble(entry, `Clear Level ${entry.levelId}`);
+    this._showChestHintBubble(entry, t('map.clearLevelToOpen', { n: entry.levelId }));
   }
 
   _initNodePool() {
@@ -801,18 +803,18 @@ export class MapScene extends Phaser.Scene {
     });
     titleSign.add(sg);
 
-    titleSign.add(
-      this.add
-        .text(0, -1, 'LEVELS', {
-          fontFamily: FONTS.ui,
-          fontSize: '36px',
-          fontStyle: '800',
-          color: '#fff8e7',
-          stroke: '#522a0d',
-          strokeThickness: 6,
-        })
-        .setOrigin(0.5)
-    );
+    const levelsTitle = this.add
+      .text(0, -1, t('common.levelUpper'), {
+        fontFamily: FONTS.ui,
+        fontSize: '36px',
+        fontStyle: '800',
+        color: '#fff8e7',
+        stroke: '#522a0d',
+        strokeThickness: 6,
+      })
+      .setOrigin(0.5);
+    fitText(levelsTitle, sw - 54, 18);
+    titleSign.add(levelsTitle);
 
     const starPill = this.add.container(VIEWPORT.hudRight - 92, row1Y).setDepth(21);
     this.starPill = starPill;
@@ -872,18 +874,18 @@ export class MapScene extends Phaser.Scene {
       btn.add(bg);
 
       btn.add(this.add.image(-w / 2 + 22, 0, iconKey).setDisplaySize(26, 26));
-      btn.add(
-        this.add
-          .text(12, 0, labelStr, {
-            fontFamily: FONTS.ui,
-            fontSize: '16px',
-            fontStyle: '800',
-            color: '#fff9ea',
-            stroke: '#3a1e08',
-            strokeThickness: 3,
-          })
-          .setOrigin(0.5)
-      );
+      const badgeLbl = this.add
+        .text(12, 0, labelStr, {
+          fontFamily: FONTS.ui,
+          fontSize: '16px',
+          fontStyle: '800',
+          color: '#fff9ea',
+          stroke: '#3a1e08',
+          strokeThickness: 3,
+        })
+        .setOrigin(0.5);
+      fitText(badgeLbl, w - 50, 11);
+      btn.add(badgeLbl);
 
       if (hasAlert) {
         const dot = this.add.circle(w / 2 - 4, -h / 2 + 4, 7, 0xffdf40).setStrokeStyle(2, 0x47250b);
@@ -913,7 +915,7 @@ export class MapScene extends Phaser.Scene {
       0xc98443,
       0x8f521e,
       villageIcon,
-      'Village',
+      t('map.village'),
       canBuild,
       () => {
         this.soundMgr.unlock();
@@ -931,7 +933,7 @@ export class MapScene extends Phaser.Scene {
       dailyStatus.completedToday ? 0x2c8c50 : 0x2d84ad,
       dailyStatus.completedToday ? 0x1a5c32 : 0x195270,
       flameIcon,
-      dailyStatus.completedToday ? 'Daily ✓' : 'Daily',
+      dailyStatus.completedToday ? t('map.dailyDone') : t('map.daily'),
       !dailyStatus.completedToday,
       () => {
         this.soundMgr.unlock();
@@ -970,7 +972,7 @@ export class MapScene extends Phaser.Scene {
     banner.add(bg);
 
     this.chapterLabelText = this.add
-      .text(-36, -1, 'Chapter 1: Sunlit Meadow', {
+      .text(-36, -1, t('common.chapterFull', { n: 1, title: getChapterTitle(1) }), {
         fontFamily: FONTS.ui,
         fontSize: '25px',
         fontStyle: '800',
@@ -979,6 +981,7 @@ export class MapScene extends Phaser.Scene {
         strokeThickness: 5,
       })
       .setOrigin(0.5);
+    fitText(this.chapterLabelText, bw - 130, 14);
     banner.add(this.chapterLabelText);
 
     const playBox = this.add.container(bw / 2 - 44, -1);
@@ -1038,7 +1041,9 @@ export class MapScene extends Phaser.Scene {
     const chIdx = Math.floor((closestId - 1) / 10);
     if (chIdx !== this.activeChapterIndex && CHAPTER_INFO[chIdx]) {
       this.activeChapterIndex = chIdx;
-      this.chapterLabelText.setText(`Chapter ${chIdx + 1}: ${CHAPTER_INFO[chIdx].title}`);
+      const chNum = chIdx + 1;
+      this.chapterLabelText.setText(t('common.chapterFull', { n: chNum, title: getChapterTitle(chNum) }));
+      fitText(this.chapterLabelText, 418, 14);
     }
   }
 

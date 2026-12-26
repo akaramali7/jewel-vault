@@ -8,6 +8,7 @@ import {
 } from '../config/dailyConfig.js';
 import { progressStore } from '../core/ProgressStore.js';
 import { openOutOfHeartsModal } from './LivesUi.js';
+import { fitText, isRtl, t } from '../i18n/index.js';
 
 /**
  * Interactive Daily Challenge briefing & 7-day escalating streak ladder modal.
@@ -19,6 +20,12 @@ export function openDailyChallengeModal(scene, onClosed = null) {
   const status = progressStore.getDailyStatus(todayKey);
   const activeTierDay = Math.min(7, status.completedToday ? Math.max(1, status.effectiveStreak) : status.nextClaimStreak);
   const todayReward = getStreakRewardForDay(activeTierDay);
+  const twistId = dailyConfig.twist.id;
+  const twistTitle = t(`daily.twists.${twistId}.title`);
+  const twistShortTag = t(`daily.twists.${twistId}.shortTag`);
+  const twistTip = t(`daily.twists.${twistId}.luluTip`);
+  const todayRewardLabel = t(`daily.rewards.${todayReward.day}`);
+  const rtl = isRtl();
 
   const container = scene.add.container(0, 0).setDepth(60);
 
@@ -104,28 +111,28 @@ export function openDailyChallengeModal(scene, onClosed = null) {
   card.add(closeBtn);
 
   // Header
-  card.add(
-    scene.add
-      .text(0, -ch / 2 + 64, 'Daily Challenge', {
-        fontFamily: FONTS.display,
-        fontSize: '42px',
-        fontStyle: '700',
-        color: '#4e280c',
-      })
-      .setOrigin(0.5)
-  );
+  const headerTxt = scene.add
+    .text(0, -ch / 2 + 64, t('daily.title'), {
+      fontFamily: FONTS.display,
+      fontSize: '42px',
+      fontStyle: '700',
+      color: '#4e280c',
+    })
+    .setOrigin(0.5);
+  fitText(headerTxt, cw - 140, 26);
+  card.add(headerTxt);
 
   // Clean unboxed date + twist metadata line
-  card.add(
-    scene.add
-      .text(0, -ch / 2 + 106, `${todayKey}  ·  ${dailyConfig.twist.title}`, {
-        fontFamily: FONTS.ui,
-        fontSize: '18px',
-        fontStyle: '800',
-        color: dailyConfig.twist.accentHex,
-      })
-      .setOrigin(0.5)
-  );
+  const metaTxt = scene.add
+    .text(0, -ch / 2 + 106, `${todayKey}  ·  ${twistTitle}`, {
+      fontFamily: FONTS.ui,
+      fontSize: '18px',
+      fontStyle: '800',
+      color: dailyConfig.twist.accentHex,
+    })
+    .setOrigin(0.5);
+  fitText(metaTxt, cw - 90, 13);
+  card.add(metaTxt);
 
   // Streak Banner
   const streakY = -ch / 2 + 166;
@@ -139,31 +146,32 @@ export function openDailyChallengeModal(scene, onClosed = null) {
   card.add(sBg);
 
   if (scene.textures.exists('icon_flame')) {
-    card.add(scene.add.image(-218, streakY, 'icon_flame').setDisplaySize(40, 40));
+    card.add(scene.add.image(rtl ? 218 : -218, streakY, 'icon_flame').setDisplaySize(40, 40));
   }
   const streakCopy = status.effectiveStreak > 0
-    ? `${status.effectiveStreak}-Day Streak Active`
-    : 'Start a Streak Today!';
-  card.add(
-    scene.add
-      .text(-188, streakY - 9, streakCopy, {
-        fontFamily: FONTS.ui,
-        fontSize: '20px',
-        fontStyle: '800',
-        color: '#fff8e7',
-      })
-      .setOrigin(0, 0.5)
-  );
-  card.add(
-    scene.add
-      .text(-188, streakY + 13, `Best Streak: ${status.bestStreak} days  ·  Today's Reward: ${todayReward.label}`, {
-        fontFamily: FONTS.ui,
-        fontSize: '13.5px',
-        fontStyle: '700',
-        color: '#ffdfaa',
-      })
-      .setOrigin(0, 0.5)
-  );
+    ? t('daily.streakActive', { n: status.effectiveStreak })
+    : t('daily.startStreak');
+  const streakTitleTxt = scene.add
+    .text(rtl ? 188 : -188, streakY - 9, streakCopy, {
+      fontFamily: FONTS.ui,
+      fontSize: '20px',
+      fontStyle: '800',
+      color: '#fff8e7',
+    })
+    .setOrigin(rtl ? 1 : 0, 0.5);
+  fitText(streakTitleTxt, 420, 14);
+  card.add(streakTitleTxt);
+
+  const streakSubTxt = scene.add
+    .text(rtl ? 188 : -188, streakY + 13, t('daily.bestStreakLine', { best: status.bestStreak, reward: todayRewardLabel }), {
+      fontFamily: FONTS.ui,
+      fontSize: '13.5px',
+      fontStyle: '700',
+      color: '#ffdfaa',
+    })
+    .setOrigin(rtl ? 1 : 0, 0.5);
+  fitText(streakSubTxt, 420, 11);
+  card.add(streakSubTxt);
 
   // Lulu tip box
   const tipY = -ch / 2 + 270;
@@ -175,21 +183,22 @@ export function openDailyChallengeModal(scene, onClosed = null) {
   card.add(tBg);
 
   if (scene.textures.exists('lulu_curious')) {
-    card.add(scene.add.image(-200, tipY + 2, 'lulu_curious').setDisplaySize(86, 94));
+    card.add(scene.add.image(rtl ? 200 : -200, tipY + 2, 'lulu_curious').setDisplaySize(86, 94));
   }
+  const tipHeadTxt = scene.add
+    .text(rtl ? 144 : -144, tipY - 24, t('daily.luluTipHeader', { tag: twistShortTag }), {
+      fontFamily: FONTS.ui,
+      fontSize: '16px',
+      fontStyle: '800',
+      color: '#6b3b13',
+    })
+    .setOrigin(rtl ? 1 : 0, 0.5);
+  fitText(tipHeadTxt, 380, 12);
+  card.add(tipHeadTxt);
+
   card.add(
     scene.add
-      .text(-144, tipY - 24, `Lulu's Tip · ${dailyConfig.twist.shortTag}`, {
-        fontFamily: FONTS.ui,
-        fontSize: '16px',
-        fontStyle: '800',
-        color: '#6b3b13',
-      })
-      .setOrigin(0, 0.5)
-  );
-  card.add(
-    scene.add
-      .text(-144, tipY + 10, dailyConfig.twist.luluTip, {
+      .text(rtl ? 144 : -144, tipY + 10, twistTip, {
         fontFamily: FONTS.ui,
         fontSize: '15.5px',
         fontStyle: '700',
@@ -197,21 +206,21 @@ export function openDailyChallengeModal(scene, onClosed = null) {
         wordWrap: { width: 382 },
         lineSpacing: 3,
       })
-      .setOrigin(0, 0.5)
+      .setOrigin(rtl ? 1 : 0, 0.5)
   );
 
   // Today's Target Goals + Limit
   const goalsY = -ch / 2 + 394;
-  card.add(
-    scene.add
-      .text(0, goalsY - 48, dailyConfig.isTimed ? 'GOALS · 75 SECONDS (UNLIMITED MOVES)' : `GOALS · ${dailyConfig.moves} MOVES`, {
-        fontFamily: FONTS.ui,
-        fontSize: '14px',
-        fontStyle: '800',
-        color: '#8b5a2b',
-      })
-      .setOrigin(0.5)
-  );
+  const goalsHeader = scene.add
+    .text(0, goalsY - 48, dailyConfig.isTimed ? t('daily.goalsTimed') : t('daily.goalsMoves', { n: dailyConfig.moves }), {
+      fontFamily: FONTS.ui,
+      fontSize: '14px',
+      fontStyle: '800',
+      color: '#8b5a2b',
+    })
+    .setOrigin(0.5);
+  fitText(goalsHeader, cw - 90, 11);
+  card.add(goalsHeader);
 
   const goals = dailyConfig.goals || [];
   const gw = 160;
@@ -229,42 +238,42 @@ export function openDailyChallengeModal(scene, onClosed = null) {
     let label = `${g.target}`;
     if (g.type === 'score') {
       iconKey = ASSET_KEYS.star;
-      label = `${g.target.toLocaleString()} pts`;
+      label = `${g.target.toLocaleString()} ${t('common.goalUnits.pts')}`;
     } else if (g.type === 'collect') {
       iconKey = (JEWEL_TYPES[g.jewelType] || JEWEL_TYPES[0]).textureKey;
-      label = `${g.target} Gems`;
+      label = `${g.target} ${t('common.goalUnits.gems')}`;
     } else if (g.type === 'ice') {
       iconKey = ASSET_KEYS.ice1;
-      label = `${g.target} Ice`;
+      label = `${g.target} ${t('common.goalUnits.ice')}`;
     } else if (g.type === 'chest') {
       iconKey = ASSET_KEYS.chest2;
-      label = `${g.target} Chests`;
+      label = `${g.target} ${t('common.goalUnits.chests')}`;
     }
     card.add(scene.add.image(gx - 42, goalsY, iconKey).setDisplaySize(42, 42));
-    card.add(
-      scene.add
-        .text(gx - 12, goalsY, label, {
-          fontFamily: FONTS.ui,
-          fontSize: '17px',
-          fontStyle: '800',
-          color: '#3d2008',
-        })
-        .setOrigin(0, 0.5)
-    );
+    const goalLbl = scene.add
+      .text(gx - 12, goalsY, label, {
+        fontFamily: FONTS.ui,
+        fontSize: '17px',
+        fontStyle: '800',
+        color: '#3d2008',
+      })
+      .setOrigin(0, 0.5);
+    fitText(goalLbl, gw - 74, 12);
+    card.add(goalLbl);
   });
 
   // 7-Day Increasing Streak Reward Ladder
   const ladderY = -ch / 2 + 544;
-  card.add(
-    scene.add
-      .text(0, ladderY - 62, '7-DAY STREAK REWARD LADDER', {
-        fontFamily: FONTS.ui,
-        fontSize: '14px',
-        fontStyle: '800',
-        color: '#8b5a2b',
-      })
-      .setOrigin(0.5)
-  );
+  const ladderHead = scene.add
+    .text(0, ladderY - 62, t('daily.ladderHeader'), {
+      fontFamily: FONTS.ui,
+      fontSize: '14px',
+      fontStyle: '800',
+      color: '#8b5a2b',
+    })
+    .setOrigin(0.5);
+  fitText(ladderHead, cw - 90, 11);
+  card.add(ladderHead);
 
   const cellW = 70;
   const cellH = 92;
@@ -293,16 +302,16 @@ export function openDailyChallengeModal(scene, onClosed = null) {
     }
     card.add(tg);
 
-    card.add(
-      scene.add
-        .text(tx, ladderY - 30, `Day ${tier.day}`, {
-          fontFamily: FONTS.ui,
-          fontSize: '12.5px',
-          fontStyle: '800',
-          color: isCurrentTarget ? '#4e2504' : '#6d4420',
-        })
-        .setOrigin(0.5)
-    );
+    const dayTxt = scene.add
+      .text(tx, ladderY - 30, t('daily.dayN', { n: tier.day }), {
+        fontFamily: FONTS.ui,
+        fontSize: '12.5px',
+        fontStyle: '800',
+        color: isCurrentTarget ? '#4e2504' : '#6d4420',
+      })
+      .setOrigin(0.5);
+    fitText(dayTxt, cellW - 8, 9);
+    card.add(dayTxt);
 
     card.add(scene.add.image(tx - 12, ladderY - 2, ASSET_KEYS.star).setDisplaySize(24, 24));
     card.add(
@@ -316,43 +325,33 @@ export function openDailyChallengeModal(scene, onClosed = null) {
         .setOrigin(0.5)
     );
 
-    const bLabel = tier.boosters.length > 1 ? `+${tier.boosters.length} Boost` : '+1 Boost';
-    card.add(
-      scene.add
-        .text(tx, ladderY + 28, isCompletedTier ? '✓ Got' : bLabel, {
-          fontFamily: FONTS.ui,
-          fontSize: '11.5px',
-          fontStyle: '800',
-          color: isCompletedTier ? '#1a6e34' : '#73441b',
-        })
-        .setOrigin(0.5)
-    );
+    const bLabel = tier.boosters.length > 1 ? t('daily.boostMany', { n: tier.boosters.length }) : t('daily.boostOne');
+    const bTxt = scene.add
+      .text(tx, ladderY + 28, isCompletedTier ? t('daily.got') : bLabel, {
+        fontFamily: FONTS.ui,
+        fontSize: '11.5px',
+        fontStyle: '800',
+        color: isCompletedTier ? '#1a6e34' : '#73441b',
+      })
+      .setOrigin(0.5);
+    fitText(bTxt, cellW - 6, 9);
+    card.add(bTxt);
   });
 
   // Status line
-  if (status.completedToday) {
-    card.add(
-      scene.add
-        .text(0, ch / 2 - 148, "Today's Reward Claimed ✓  (You can replay anytime for fun!)", {
-          fontFamily: FONTS.ui,
-          fontSize: '16px',
-          fontStyle: '800',
-          color: '#1e7a3c',
-        })
-        .setOrigin(0.5)
-    );
-  } else {
-    card.add(
-      scene.add
-        .text(0, ch / 2 - 148, `Win today to earn +${todayReward.stars} Village Stars & free Boosters!`, {
-          fontFamily: FONTS.ui,
-          fontSize: '16px',
-          fontStyle: '800',
-          color: '#6e3f16',
-        })
-        .setOrigin(0.5)
-    );
-  }
+  const statusLine = status.completedToday
+    ? t('daily.claimedToday')
+    : t('daily.winToday', { n: todayReward.stars });
+  const statusTxt = scene.add
+    .text(0, ch / 2 - 148, statusLine, {
+      fontFamily: FONTS.ui,
+      fontSize: '16px',
+      fontStyle: '800',
+      color: status.completedToday ? '#1e7a3c' : '#6e3f16',
+    })
+    .setOrigin(0.5);
+  fitText(statusTxt, cw - 76, 12);
+  card.add(statusTxt);
 
   // Big Play Daily Challenge Button
   const btnY = ch / 2 - 74;
@@ -372,18 +371,18 @@ export function openDailyChallengeModal(scene, onClosed = null) {
   pb.strokeRoundedRect(-bw / 2 + 2, -bh / 2 + 2, bw - 4, bh - 4, 18);
   playBtn.add(pb);
 
-  playBtn.add(
-    scene.add
-      .text(0, -1, status.completedToday ? 'Replay Daily Challenge' : 'Play Daily Challenge', {
-        fontFamily: FONTS.ui,
-        fontSize: '26px',
-        fontStyle: '800',
-        color: '#ffffff',
-        stroke: '#0a4a22',
-        strokeThickness: 5,
-      })
-      .setOrigin(0.5)
-  );
+  const playDailyTxt = scene.add
+    .text(0, -1, status.completedToday ? t('daily.replayDaily') : t('daily.playDaily'), {
+      fontFamily: FONTS.ui,
+      fontSize: '26px',
+      fontStyle: '800',
+      color: '#ffffff',
+      stroke: '#0a4a22',
+      strokeThickness: 5,
+    })
+    .setOrigin(0.5);
+  fitText(playDailyTxt, bw - 36, 15);
+  playBtn.add(playDailyTxt);
 
   const hit = scene.add.rectangle(0, 0, bw, bh, 0x000000, 0.001).setInteractive({ useHandCursor: true });
   hit.on('pointerdown', () => scene.tweens.add({ targets: playBtn, scale: 0.94, duration: 70 }));

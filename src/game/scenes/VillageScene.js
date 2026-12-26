@@ -14,6 +14,17 @@ import { progressStore } from '../core/ProgressStore.js';
 import { soundManager } from '../assets/SoundManager.js';
 import { ensureVillageTextures } from '../assets/VillageArt.js';
 import { openDailyChallengeModal } from '../ui/DailyChallengeModal.js';
+import {
+  fitText,
+  getBoosterLabel,
+  getBuildingField,
+  getBuildingStep,
+  getVillageField,
+  getVillageGiftLabel,
+  isRtl,
+  t,
+  tList,
+} from '../i18n/index.js';
 
 /**
  * Jewel Village Scene (supports Forest Village, Frost Town, Desert Oasis, Sky Kingdom):
@@ -223,30 +234,33 @@ export class VillageScene extends Phaser.Scene {
     sg.fillRoundedRect(-sw / 2 + 14, -sh / 2 + 7, sw - 28, 14, 7);
     titleSign.add(sg);
 
-    titleSign.add(
-      this.add
-        .text(0, -8, this.village.name.toUpperCase(), {
-          fontFamily: FONTS.ui,
-          fontSize: '23px',
-          fontStyle: '800',
-          color: '#fff8e7',
-          stroke: '#522a0d',
-          strokeThickness: 5,
-        })
-        .setOrigin(0.5)
-    );
+    const vName = getVillageField(this.village.id, 'name', this.village.name);
+    const titleLabel = isRtl() ? vName : vName.toUpperCase();
+    const vTitleTxt = this.add
+      .text(0, -8, titleLabel, {
+        fontFamily: FONTS.ui,
+        fontSize: '23px',
+        fontStyle: '800',
+        color: '#fff8e7',
+        stroke: '#522a0d',
+        strokeThickness: 5,
+      })
+      .setOrigin(0.5);
+    fitText(vTitleTxt, sw - 28, 14);
+    titleSign.add(vTitleTxt);
 
     const state = progressStore.getVillageState();
     const doneSteps = getVillageCompletedSteps(this.village.id, state.buildings);
     const totalSteps = getVillageTotalSteps(this.village.id);
     this.progressText = this.add
-      .text(0, 16, `${doneSteps} / ${totalSteps} Restored`, {
+      .text(0, 16, t('village.progress', { done: doneSteps, total: totalSteps }), {
         fontFamily: FONTS.ui,
         fontSize: '13.5px',
         fontStyle: '800',
         color: '#ffebb8',
       })
       .setOrigin(0.5);
+    fitText(this.progressText, sw - 28, 10);
     titleSign.add(this.progressText);
 
     // 4. Available Stars Badge (Top Right)
@@ -296,21 +310,22 @@ export class VillageScene extends Phaser.Scene {
 
     pill.add(this.add.image(-pw / 2 + 25, 0, 'icon_flame').setDisplaySize(28, 28));
 
+    const twistShort = t(`daily.twists.${dailyCfg.twist.id}.shortTag`);
     const label = dailyStatus.completedToday
-      ? `Daily ✓ · ${dailyStatus.effectiveStreak}d`
-      : `Daily: ${dailyCfg.twist.shortTag}`;
-    pill.add(
-      this.add
-        .text(14, 0, label, {
-          fontFamily: FONTS.ui,
-          fontSize: '14px',
-          fontStyle: '800',
-          color: '#fff9e8',
-          stroke: '#3c1b04',
-          strokeThickness: 3,
-        })
-        .setOrigin(0.5)
-    );
+      ? t('daily.badgeDone', { n: dailyStatus.effectiveStreak })
+      : t('daily.badgeTag', { tag: twistShort });
+    const dailyLbl = this.add
+      .text(14, 0, label, {
+        fontFamily: FONTS.ui,
+        fontSize: '14px',
+        fontStyle: '800',
+        color: '#fff9e8',
+        stroke: '#3c1b04',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5);
+    fitText(dailyLbl, pw - 52, 10);
+    pill.add(dailyLbl);
 
     if (!dailyStatus.completedToday) {
       this.tweens.add({
@@ -467,16 +482,16 @@ export class VillageScene extends Phaser.Scene {
     tagBg.strokeRoundedRect(-56, 36, 112, 26, 12);
     c.add(tagBg);
 
-    c.add(
-      this.add
-        .text(0, 49, 'Free Gift!', {
-          fontFamily: FONTS.ui,
-          fontSize: '13.5px',
-          fontStyle: '800',
-          color: '#4a2204',
-        })
-        .setOrigin(0.5)
-    );
+    const freeGiftTxt = this.add
+      .text(0, 49, t('village.freeGift'), {
+        fontFamily: FONTS.ui,
+        fontSize: '13.5px',
+        fontStyle: '800',
+        color: '#4a2204',
+      })
+      .setOrigin(0.5);
+    fitText(freeGiftTxt, 100, 10);
+    c.add(freeGiftTxt);
 
     const hit = this.add.circle(0, 4, 54, 0x000000, 0.001).setInteractive({ useHandCursor: true });
     hit.on('pointerup', () => {
@@ -527,8 +542,9 @@ export class VillageScene extends Phaser.Scene {
       });
     }
 
+    const giftLabel = getVillageGiftLabel(this.village.id);
     const toast = this.add
-      .text(originX, originY - 36, `Daily Gift! ${res.label}`, {
+      .text(originX, originY - 36, t('village.dailyGiftToast', { label: giftLabel }), {
         fontFamily: FONTS.ui,
         fontSize: '23px',
         fontStyle: '800',
@@ -538,6 +554,7 @@ export class VillageScene extends Phaser.Scene {
       })
       .setOrigin(0.5)
       .setDepth(36);
+    fitText(toast, VIEWPORT.width - 48, 15);
     this.tweens.add({
       targets: toast,
       y: originY - 110,
@@ -552,7 +569,8 @@ export class VillageScene extends Phaser.Scene {
       this.giftNode = null;
     }
 
-    this._luluSay(res.luluLine || 'Enjoy your daily free gift!', 'excited', true);
+    const dailyGiftLine = getVillageField(this.village.id, 'dailyGiftLine', res.luluLine || t('village.enjoyGift'));
+    this._luluSay(dailyGiftLine, 'excited', true);
     this._rebuildRestorationDrawer();
   }
 
@@ -627,18 +645,20 @@ export class VillageScene extends Phaser.Scene {
     bubble.fillTriangle(bx + 6, by + 56, bx - 16, by + 70, bx + 6, by + 84);
     container.add(bubble);
 
+    const rtl = isRtl();
     this.luluSpeakerTag = this.add
-      .text(bx + 22, by + 24, `Lulu · ${this.village.name}`, {
+      .text(rtl ? bx + bw - 22 : bx + 22, by + 24, t('village.luluName', { village: getVillageField(this.village.id, 'name', this.village.name) }), {
         fontFamily: FONTS.ui,
         fontSize: '14px',
         fontStyle: '800',
         color: '#207a42',
       })
-      .setOrigin(0, 0.5);
+      .setOrigin(rtl ? 1 : 0, 0.5);
+    fitText(this.luluSpeakerTag, bw - 44, 11);
     container.add(this.luluSpeakerTag);
 
     this.luluSpeechText = this.add
-      .text(bx + 22, by + 74, '', {
+      .text(rtl ? bx + bw - 22 : bx + 22, by + 74, '', {
         fontFamily: FONTS.ui,
         fontSize: '17.5px',
         fontStyle: '700',
@@ -646,7 +666,7 @@ export class VillageScene extends Phaser.Scene {
         wordWrap: { width: bw - 42 },
         lineSpacing: 4,
       })
-      .setOrigin(0, 0.5);
+      .setOrigin(rtl ? 1 : 0, 0.5);
     container.add(this.luluSpeechText);
 
     this.luluSprite = this.add
@@ -668,7 +688,9 @@ export class VillageScene extends Phaser.Scene {
       if (this.isAnimatingBuild) return;
       this.soundMgr.unlock();
       this.soundMgr.playSelect();
-      const line = LULU_LINES.tapChatter[this.chatterIndex % LULU_LINES.tapChatter.length];
+      const lines = tList('village.luluLines.tapChatter');
+      const source = lines.length > 0 ? lines : LULU_LINES.tapChatter;
+      const line = source[this.chatterIndex % source.length];
       this.chatterIndex += 1;
       this._luluSay(line, 'curious', true);
     });
@@ -707,31 +729,35 @@ export class VillageScene extends Phaser.Scene {
 
     if (!state.greetedIntro && this.village.id === 'forest') {
       progressStore.markVillageIntroSeen();
-      this._luluSay(this.village.introLine, 'excited', true);
+      this._luluSay(getVillageField(this.village.id, 'introLine', this.village.introLine), 'excited', true);
       return;
     }
 
     if (doneSteps >= totalSteps) {
       if (progressStore.canClaimVillageDailyGift(this.village.id)) {
-        this._luluSay(LULU_LINES.giftReady, 'excited', true);
+        this._luluSay(t('village.luluLines.giftReady'), 'excited', true);
       } else {
-        this._luluSay(LULU_LINES.villageComplete, 'excited', true);
+        this._luluSay(t('village.luluLines.villageComplete'), 'excited', true);
       }
       return;
     }
 
     if (doneSteps === 0 && this.village.id !== 'forest') {
-      this._luluSay(this.village.introLine, 'excited', true);
+      this._luluSay(getVillageField(this.village.id, 'introLine', this.village.introLine), 'excited', true);
       return;
     }
 
     if (getNextAffordableBuildingInVillage(this.village.id, state.buildings, available)) {
-      const pick = LULU_LINES.readyToBuild[Math.floor(Math.random() * LULU_LINES.readyToBuild.length)];
+      const list = tList('village.luluLines.readyToBuild');
+      const src = list.length > 0 ? list : LULU_LINES.readyToBuild;
+      const pick = src[Math.floor(Math.random() * src.length)];
       this._luluSay(pick, 'excited', true);
     } else if (!dailyStatus.completedToday) {
-      this._luluSay(LULU_LINES.dailyWaiting, 'curious', false);
+      this._luluSay(t('village.luluLines.dailyWaiting'), 'curious', false);
     } else {
-      const pick = LULU_LINES.needMoreStars[Math.floor(Math.random() * LULU_LINES.needMoreStars.length)];
+      const list = tList('village.luluLines.needMoreStars');
+      const src = list.length > 0 ? list : LULU_LINES.needMoreStars;
+      const pick = src[Math.floor(Math.random() * src.length)];
       this._luluSay(pick, 'happy', false);
     }
   }
@@ -745,9 +771,14 @@ export class VillageScene extends Phaser.Scene {
       const b = getBuildingById(buildingId, this.village.id);
       const stage = progressStore.getBuildingStage(b.id);
       if (stage >= b.costs.length) {
-        this._luluSay(`${b.name} is completely restored! Doesn't it look radiant?`, 'excited', true);
+        this._luluSay(
+          t('village.buildingCompleteLulu', { name: getBuildingField(this.village.id, b.id, 'name', b.name) }),
+          'excited',
+          true
+        );
       } else {
-        this._luluSay(b.steps[stage].preview, 'curious', false);
+        const stepInfo = getBuildingStep(this.village.id, b.id, stage, b.steps[stage]);
+        this._luluSay(stepInfo.preview, 'curious', false);
       }
     }
   }
@@ -816,27 +847,30 @@ export class VillageScene extends Phaser.Scene {
     card.fillRoundedRect(-dw / 2 + 14, -dh / 2 + 14, dw - 28, dh - 28, 16);
     this.drawerContainer.add(card);
 
-    this.drawerContainer.add(
-      this.add
-        .text(-dw / 2 + 34, -dh / 2 + 46, b.name, {
-          fontFamily: FONTS.display,
-          fontSize: '30px',
-          fontStyle: '700',
-          color: '#4a260a',
-        })
-        .setOrigin(0, 0.5)
-    );
+    const rtl = isRtl();
+    const bName = getBuildingField(this.village.id, b.id, 'name', b.name);
+    const bSubtitle = getBuildingField(this.village.id, b.id, 'subtitle', b.subtitle);
+    const bTitleTxt = this.add
+      .text(rtl ? dw / 2 - 34 : -dw / 2 + 34, -dh / 2 + 46, bName, {
+        fontFamily: FONTS.display,
+        fontSize: '30px',
+        fontStyle: '700',
+        color: '#4a260a',
+      })
+      .setOrigin(rtl ? 1 : 0, 0.5);
+    fitText(bTitleTxt, dw - 240, 18);
+    this.drawerContainer.add(bTitleTxt);
 
-    this.drawerContainer.add(
-      this.add
-        .text(dw / 2 - 34, -dh / 2 + 46, isMaxed ? 'Complete ✓' : `Step ${stage + 1} of ${maxStage}`, {
-          fontFamily: FONTS.ui,
-          fontSize: '16px',
-          fontStyle: '800',
-          color: isMaxed ? '#1e823f' : '#8a592d',
-        })
-        .setOrigin(1, 0.5)
-    );
+    const stepBadgeTxt = this.add
+      .text(rtl ? -dw / 2 + 34 : dw / 2 - 34, -dh / 2 + 46, isMaxed ? t('common.completeCheck') : t('village.stepOf', { step: stage + 1, max: maxStage }), {
+        fontFamily: FONTS.ui,
+        fontSize: '16px',
+        fontStyle: '800',
+        color: isMaxed ? '#1e823f' : '#8a592d',
+      })
+      .setOrigin(rtl ? 0 : 1, 0.5);
+    fitText(stepBadgeTxt, 190, 12);
+    this.drawerContainer.add(stepBadgeTxt);
 
     const pipW = 186;
     const pipH = 14;
@@ -853,32 +887,30 @@ export class VillageScene extends Phaser.Scene {
       this.drawerContainer.add(pG);
     }
 
-    const stepObj = isMaxed ? b.steps[maxStage - 1] : b.steps[stage];
-    this.drawerContainer.add(
-      this.add
-        .text(0, -14, isMaxed ? `${b.subtitle} — Fully Restored!` : stepObj.title, {
-          fontFamily: FONTS.ui,
-          fontSize: '21px',
-          fontStyle: '800',
-          color: '#3c2008',
-        })
-        .setOrigin(0.5)
-    );
+    const stepIdx = isMaxed ? maxStage - 1 : stage;
+    const stepObj = getBuildingStep(this.village.id, b.id, stepIdx, b.steps[stepIdx]);
+    const stepTitleTxt = this.add
+      .text(0, -14, isMaxed ? t('village.fullyRestored', { subtitle: bSubtitle }) : stepObj.title, {
+        fontFamily: FONTS.ui,
+        fontSize: '21px',
+        fontStyle: '800',
+        color: '#3c2008',
+      })
+      .setOrigin(0.5);
+    fitText(stepTitleTxt, dw - 68, 14);
+    this.drawerContainer.add(stepTitleTxt);
 
-    const giftNameMap = {
-      hammer: 'Hammer',
-      shuffle: 'Shuffle',
-      freeSwap: 'Free Swap',
-    };
+    const vName = getVillageField(this.village.id, 'name', this.village.name);
+    const giftLabel = getVillageGiftLabel(this.village.id);
     let subCopy;
     if (giftReady) {
-      subCopy = `${this.village.name} Daily Free Gift Ready: ${this.village.dailyGift.label}`;
+      subCopy = t('village.giftReadyDrawer', { village: vName, label: giftLabel });
     } else if (villageComplete) {
-      subCopy = 'Kingdom complete! Today’s free gift claimed — check back tomorrow or explore the World Map!';
+      subCopy = t('village.completeDrawer');
     } else if (isMaxed) {
-      subCopy = 'Select another landmark above to continue restoring this village!';
+      subCopy = t('village.selectAnother');
     } else if (stage === maxStage - 1) {
-      subCopy = `${stepObj.preview} (Step Bonus: +1 ${giftNameMap[b.completionGift] || 'Booster'})`;
+      subCopy = t('village.stepBonus', { preview: stepObj.preview, booster: getBoosterLabel(b.completionGift) });
     } else {
       subCopy = stepObj.preview;
     }
@@ -899,34 +931,34 @@ export class VillageScene extends Phaser.Scene {
     const btnY = dh / 2 - 58;
     if (giftReady) {
       this.drawerContainer.add(
-        this._makeDrawerButton(-145, btnY, 294, 68, `Claim Gift · ${this.village.dailyGift.label}`, 'green', () => {
+        this._makeDrawerButton(-145, btnY, 294, 68, t('village.claimGift', { label: giftLabel }), 'green', () => {
           this._claimDailyGift();
         })
       );
       this.drawerContainer.add(
-        this._makeDrawerButton(160, btnY, 260, 68, 'World Map', 'blue', () => {
+        this._makeDrawerButton(160, btnY, 260, 68, t('village.worldMap'), 'blue', () => {
           this.scene.start('VillageWorldScene');
         })
       );
     } else if (villageComplete) {
       this.drawerContainer.add(
-        this._makeDrawerButton(-145, btnY, 276, 66, 'World Map', 'blue', () => {
+        this._makeDrawerButton(-145, btnY, 276, 66, t('village.worldMap'), 'blue', () => {
           this.scene.start('VillageWorldScene');
         })
       );
       this.drawerContainer.add(
-        this._makeDrawerButton(155, btnY, 276, 66, 'Play Levels', 'amber', () => {
+        this._makeDrawerButton(155, btnY, 276, 66, t('village.playLevels'), 'amber', () => {
           this.scene.start('MapScene');
         })
       );
     } else if (isMaxed) {
       this.drawerContainer.add(
-        this._makeDrawerButton(-145, btnY, 276, 66, 'Play Levels', 'amber', () => {
+        this._makeDrawerButton(-145, btnY, 276, 66, t('village.playLevels'), 'amber', () => {
           this.scene.start('MapScene');
         })
       );
       this.drawerContainer.add(
-        this._makeDrawerButton(155, btnY, 276, 66, 'Daily Challenge', 'green', () => {
+        this._makeDrawerButton(155, btnY, 276, 66, t('village.dailyChallenge'), 'green', () => {
           this.dailyModal = openDailyChallengeModal(this, () => {
             this.dailyModal = null;
           });
@@ -934,19 +966,19 @@ export class VillageScene extends Phaser.Scene {
       );
     } else if (canAfford) {
       this.drawerContainer.add(
-        this._makeDrawerButton(0, btnY, 390, 72, `Restore Now  ·  ★ ${cost}`, 'green', () => {
+        this._makeDrawerButton(0, btnY, 390, 72, t('village.restoreNow', { cost }), 'green', () => {
           this._performBuild(b.id, cost);
         })
       );
     } else {
       const needed = Math.max(1, cost - available);
       this.drawerContainer.add(
-        this._makeDrawerButton(-142, btnY, 294, 66, `Need ${needed} ★ · Play`, 'amber', () => {
+        this._makeDrawerButton(-142, btnY, 294, 66, t('village.needStarsPlay', { n: needed }), 'amber', () => {
           this.scene.start('MapScene');
         })
       );
       this.drawerContainer.add(
-        this._makeDrawerButton(160, btnY, 260, 66, 'Daily Bonus ★', 'blue', () => {
+        this._makeDrawerButton(160, btnY, 260, 66, t('village.dailyBonus'), 'blue', () => {
           this.dailyModal = openDailyChallengeModal(this, () => {
             this.dailyModal = null;
           });
@@ -976,18 +1008,18 @@ export class VillageScene extends Phaser.Scene {
     btn.add(g);
 
     const fontSize = label.length > 22 ? '17px' : '21px';
-    btn.add(
-      this.add
-        .text(0, -1, label, {
-          fontFamily: FONTS.ui,
-          fontSize,
-          fontStyle: '800',
-          color: '#ffffff',
-          stroke: palette.rim,
-          strokeThickness: 4,
-        })
-        .setOrigin(0.5)
-    );
+    const dBtnTxt = this.add
+      .text(0, -1, label, {
+        fontFamily: FONTS.ui,
+        fontSize,
+        fontStyle: '800',
+        color: '#ffffff',
+        stroke: palette.rim,
+        strokeThickness: 4,
+      })
+      .setOrigin(0.5);
+    fitText(dBtnTxt, w - 28, 12);
+    btn.add(dBtnTxt);
 
     const hit = this.add.rectangle(0, 0, w, h, 0x000000, 0.001).setInteractive({ useHandCursor: true });
     hit.on('pointerdown', () => this.tweens.add({ targets: btn, scale: 0.94, duration: 65 }));
@@ -1055,7 +1087,8 @@ export class VillageScene extends Phaser.Scene {
       this.starText.setText(String(result.availableStars));
       const doneSteps = getVillageCompletedSteps(this.village.id, progressStore.getVillageState().buildings);
       const totalSteps = getVillageTotalSteps(this.village.id);
-      this.progressText.setText(`${doneSteps} / ${totalSteps} Restored`);
+      this.progressText.setText(t('village.progress', { done: doneSteps, total: totalSteps }));
+      fitText(this.progressText, 300, 10);
 
       if (node) {
         this.tweens.add({
@@ -1125,22 +1158,29 @@ export class VillageScene extends Phaser.Scene {
         this.soundMgr.playMatch(4, 5);
       }
 
-      const stepReaction = b.steps[result.stage - 1]?.luluReaction || 'Splendid restoration!';
+      const stepInfo = getBuildingStep(this.village.id, b.id, result.stage - 1, b.steps[result.stage - 1] || {});
+      const stepReaction = stepInfo.reaction || t('village.splendid');
       this._luluSay(stepReaction, 'excited', true);
 
       if (result.giftBooster && !result.villageCompletedNow) {
-        const giftNames = { hammer: 'Hammer', shuffle: 'Shuffle', freeSwap: 'Free Swap' };
+        const bNameLoc = getBuildingField(this.village.id, b.id, 'name', b.name);
         const toast = this.add
-          .text(VIEWPORT.centerX, fxY - 108, `${b.name} Complete! +1 ${giftNames[result.giftBooster] || 'Booster'}`, {
-            fontFamily: FONTS.ui,
-            fontSize: '21px',
-            fontStyle: '800',
-            color: '#fffdf2',
-            stroke: '#165e2d',
-            strokeThickness: 6,
-          })
+          .text(
+            VIEWPORT.centerX,
+            fxY - 108,
+            t('village.buildingCompleteToast', { name: bNameLoc, booster: getBoosterLabel(result.giftBooster) }),
+            {
+              fontFamily: FONTS.ui,
+              fontSize: '21px',
+              fontStyle: '800',
+              color: '#fffdf2',
+              stroke: '#165e2d',
+              strokeThickness: 6,
+            }
+          )
           .setOrigin(0.5)
           .setDepth(36);
+        fitText(toast, VIEWPORT.width - 40, 14);
         this.tweens.add({
           targets: toast,
           y: fxY - 156,
@@ -1323,18 +1363,20 @@ export class VillageScene extends Phaser.Scene {
       ease: 'Sine.easeInOut',
     });
 
-    card.add(
-      this.add
-        .text(0, -ch / 2 + 128, `${this.village.name} Complete!`, {
-          fontFamily: FONTS.display,
-          fontSize: '34px',
-          fontStyle: '700',
-          color: '#4a260a',
-        })
-        .setOrigin(0.5)
-    );
+    const vNameLoc = getVillageField(this.village.id, 'name', this.village.name);
+    const vCompleteTitle = this.add
+      .text(0, -ch / 2 + 128, t('village.villageCompleteTitle', { name: vNameLoc }), {
+        fontFamily: FONTS.display,
+        fontSize: '34px',
+        fontStyle: '700',
+        color: '#4a260a',
+      })
+      .setOrigin(0.5);
+    fitText(vCompleteTitle, cw - 72, 20);
+    card.add(vCompleteTitle);
 
     // Lulu + Story Line box
+    const rtlCel = isRtl();
     const storyY = -88;
     const storyBg = this.add.graphics();
     storyBg.fillStyle(0xf2e3c6, 1);
@@ -1343,18 +1385,23 @@ export class VillageScene extends Phaser.Scene {
     storyBg.strokeRoundedRect(-cw / 2 + 42, storyY - 68, cw - 84, 136, 18);
     card.add(storyBg);
 
-    card.add(this.add.image(-cw / 2 + 102, storyY, 'lulu_excited').setDisplaySize(102, 112));
+    card.add(this.add.image(rtlCel ? cw / 2 - 102 : -cw / 2 + 102, storyY, 'lulu_excited').setDisplaySize(102, 112));
     card.add(
       this.add
-        .text(-cw / 2 + 160, storyY, this.village.completionStory, {
-          fontFamily: FONTS.ui,
-          fontSize: '16.5px',
-          fontStyle: '700',
-          color: '#3f220a',
-          wordWrap: { width: cw - 222 },
-          lineSpacing: 4,
-        })
-        .setOrigin(0, 0.5)
+        .text(
+          rtlCel ? cw / 2 - 160 : -cw / 2 + 160,
+          storyY,
+          getVillageField(this.village.id, 'completionStory', this.village.completionStory),
+          {
+            fontFamily: FONTS.ui,
+            fontSize: '16.5px',
+            fontStyle: '700',
+            color: '#3f220a',
+            wordWrap: { width: cw - 222 },
+            lineSpacing: 4,
+          }
+        )
+        .setOrigin(rtlCel ? 1 : 0, 0.5)
     );
 
     // Big Reward Box (Crown + Boosters)
@@ -1366,27 +1413,28 @@ export class VillageScene extends Phaser.Scene {
     rwBg.strokeRoundedRect(-cw / 2 + 42, rwY - 72, cw - 84, 144, 18);
     card.add(rwBg);
 
-    card.add(
-      this.add
-        .text(0, rwY - 46, 'ROYAL COMPLETION REWARD', {
-          fontFamily: FONTS.ui,
-          fontSize: '14px',
-          fontStyle: '800',
-          color: '#9e5d10',
-        })
-        .setOrigin(0.5)
-    );
+    const royalRewardHead = this.add
+      .text(0, rwY - 46, t('village.royalReward'), {
+        fontFamily: FONTS.ui,
+        fontSize: '14px',
+        fontStyle: '800',
+        color: '#9e5d10',
+      })
+      .setOrigin(0.5);
+    fitText(royalRewardHead, cw - 110, 10);
+    card.add(royalRewardHead);
 
-    card.add(
-      this.add
-        .text(0, rwY - 14, `Crown Unlocked: ${rewardRes.crownName}`, {
-          fontFamily: FONTS.ui,
-          fontSize: '20px',
-          fontStyle: '800',
-          color: '#3c2008',
-        })
-        .setOrigin(0.5)
-    );
+    const crownNameLoc = getVillageField(this.village.id, 'crownName', rewardRes.crownName);
+    const crownLine = this.add
+      .text(0, rwY - 14, t('village.crownUnlocked', { crown: crownNameLoc }), {
+        fontFamily: FONTS.ui,
+        fontSize: '20px',
+        fontStyle: '800',
+        color: '#3c2008',
+      })
+      .setOrigin(0.5);
+    fitText(crownLine, cw - 110, 13);
+    card.add(crownLine);
 
     // Tally booster rewards cleanly
     const counts = { hammer: 0, shuffle: 0, freeSwap: 0 };
@@ -1394,47 +1442,48 @@ export class VillageScene extends Phaser.Scene {
       counts[k] = (counts[k] || 0) + 1;
     });
     const parts = [];
-    if (counts.hammer) parts.push(`+${counts.hammer} Hammer`);
-    if (counts.shuffle) parts.push(`+${counts.shuffle} Shuffle`);
-    if (counts.freeSwap) parts.push(`+${counts.freeSwap} Free Swap`);
+    if (counts.hammer) parts.push(`+${counts.hammer} ${getBoosterLabel('hammer')}`);
+    if (counts.shuffle) parts.push(`+${counts.shuffle} ${getBoosterLabel('shuffle')}`);
+    if (counts.freeSwap) parts.push(`+${counts.freeSwap} ${getBoosterLabel('freeSwap')}`);
 
-    card.add(
-      this.add
-        .text(0, rwY + 26, parts.join('   ·   '), {
-          fontFamily: FONTS.ui,
-          fontSize: '19px',
-          fontStyle: '800',
-          color: '#1b7a3d',
-        })
-        .setOrigin(0.5)
-    );
+    const partsTxt = this.add
+      .text(0, rwY + 26, parts.join('   ·   '), {
+        fontFamily: FONTS.ui,
+        fontSize: '19px',
+        fontStyle: '800',
+        color: '#1b7a3d',
+      })
+      .setOrigin(0.5);
+    fitText(partsTxt, cw - 110, 12);
+    card.add(partsTxt);
 
     // Next Unlock Note or Grand Finale Note
     const nextV = rewardRes.nextVillage;
+    const nextVName = nextV ? getVillageField(nextV.id, 'name', nextV.name) : '';
     const footerNote = nextV
-      ? `Next Kingdom Unlocked: ${nextV.name}!`
-      : 'All 4 Kingdoms Restored! Revisit any village daily for free gifts!';
-    card.add(
-      this.add
-        .text(0, ch / 2 - 148, footerNote, {
-          fontFamily: FONTS.ui,
-          fontSize: '18px',
-          fontStyle: '800',
-          color: nextV ? '#20679e' : '#7b3fa8',
-        })
-        .setOrigin(0.5)
-    );
+      ? t('village.nextUnlocked', { name: nextVName })
+      : t('village.allRestored');
+    const footerTxt = this.add
+      .text(0, ch / 2 - 148, footerNote, {
+        fontFamily: FONTS.ui,
+        fontSize: '18px',
+        fontStyle: '800',
+        color: nextV ? '#20679e' : '#7b3fa8',
+      })
+      .setOrigin(0.5);
+    fitText(footerTxt, cw - 72, 12);
+    card.add(footerTxt);
 
     // Action Buttons
     const btnY = ch / 2 - 74;
     if (nextV) {
       card.add(
-        this._makeCelebrationBtn(-138, btnY, 248, 70, 'World Map', 'amber', () => {
+        this._makeCelebrationBtn(-138, btnY, 248, 70, t('village.worldMap'), 'amber', () => {
           this.scene.start('VillageWorldScene', { newlyUnlockedId: nextV.id });
         })
       );
       card.add(
-        this._makeCelebrationBtn(138, btnY, 268, 70, `Visit ${nextV.name}`, 'green', () => {
+        this._makeCelebrationBtn(138, btnY, 268, 70, t('village.visitVillage', { name: nextVName }), 'green', () => {
           this.scene.start('VillageScene', {
             villageId: nextV.id,
             returnScene: 'VillageWorldScene',
@@ -1443,12 +1492,12 @@ export class VillageScene extends Phaser.Scene {
       );
     } else {
       card.add(
-        this._makeCelebrationBtn(-138, btnY, 248, 70, 'World Map', 'amber', () => {
+        this._makeCelebrationBtn(-138, btnY, 248, 70, t('village.worldMap'), 'amber', () => {
           this.scene.start('VillageWorldScene');
         })
       );
       card.add(
-        this._makeCelebrationBtn(138, btnY, 248, 70, 'Admire Kingdom', 'green', () => {
+        this._makeCelebrationBtn(138, btnY, 248, 70, t('village.admireKingdom'), 'green', () => {
           container.destroy(true);
           this.celebrationModal = null;
           this._buildPlazaDailyGift();
@@ -1487,18 +1536,18 @@ export class VillageScene extends Phaser.Scene {
     btn.add(g);
 
     const fontSize = label.length > 16 ? '18px' : '21px';
-    btn.add(
-      this.add
-        .text(0, -1, label, {
-          fontFamily: FONTS.ui,
-          fontSize,
-          fontStyle: '800',
-          color: '#ffffff',
-          stroke: palette.rim,
-          strokeThickness: 4,
-        })
-        .setOrigin(0.5)
-    );
+    const cBtnTxt = this.add
+      .text(0, -1, label, {
+        fontFamily: FONTS.ui,
+        fontSize,
+        fontStyle: '800',
+        color: '#ffffff',
+        stroke: palette.rim,
+        strokeThickness: 4,
+      })
+      .setOrigin(0.5);
+    fitText(cBtnTxt, w - 28, 12);
+    btn.add(cBtnTxt);
 
     const hit = this.add.rectangle(0, 0, w, h, 0x000000, 0.001).setInteractive({ useHandCursor: true });
     hit.on('pointerdown', () => this.tweens.add({ targets: btn, scale: 0.94, duration: 65 }));

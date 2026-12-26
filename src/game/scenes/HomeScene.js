@@ -17,6 +17,7 @@ import {
 import { openDailyChallengeModal } from '../ui/DailyChallengeModal.js';
 import { openSettingsModal } from '../ui/SettingsModal.js';
 import { createLivesPill, openOutOfHeartsModal } from '../ui/LivesUi.js';
+import { fitText, t } from '../i18n/index.js';
 
 /**
  * Clean, uncluttered Home screen:
@@ -127,7 +128,7 @@ export class HomeScene extends Phaser.Scene {
     this.crest.setAlpha(0.96);
 
     this.playerNameText = this.add
-      .text(VIEWPORT.hudLeft + 60, topY, 'Guest', {
+      .text(VIEWPORT.hudLeft + 60, topY, t('common.guest'), {
         fontFamily: FONTS.ui,
         fontSize: '22px',
         fontStyle: '800',
@@ -186,9 +187,10 @@ export class HomeScene extends Phaser.Scene {
   _refreshPlayerName() {
     if (!this.playerNameText) return;
     const user = piAuth.getUser();
-    const raw = user && user.username ? user.username : 'Guest';
+    const raw = user && user.username ? user.username : t('common.guest');
     const label = raw.length > 14 ? `${raw.slice(0, 13)}…` : raw;
     this.playerNameText.setText(label);
+    fitText(this.playerNameText, 220, 14);
   }
 
   _buildLogo() {
@@ -244,7 +246,7 @@ export class HomeScene extends Phaser.Scene {
     this.logoGroup.add(titleMain);
 
     const subtitle = this.add
-      .text(0, 42, 'Match Gems & Restore Kingdoms', {
+      .text(0, 42, t('home.subtitle'), {
         fontFamily: FONTS.ui,
         fontSize: '18px',
         fontStyle: '800',
@@ -253,6 +255,7 @@ export class HomeScene extends Phaser.Scene {
         strokeThickness: 4,
       })
       .setOrigin(0.5);
+    fitText(subtitle, pw - 42, 12);
     this.logoGroup.add(subtitle);
 
     [
@@ -308,7 +311,7 @@ export class HomeScene extends Phaser.Scene {
     g.strokeRoundedRect(-btnW / 2 + 2, -btnH / 2 + 2, btnW - 4, btnH - 4, 24);
     this.playGroup.add(g);
 
-    const labelStr = `PLAY - Level ${currentLevel}`;
+    const labelStr = t('home.playLevel', { n: currentLevel });
     const labelFontSize = currentLevel >= 100 ? '30px' : '33px';
     const label = this.add
       .text(16, -1, labelStr, {
@@ -320,8 +323,9 @@ export class HomeScene extends Phaser.Scene {
         strokeThickness: 6,
       })
       .setOrigin(0.5);
+    fitText(label, btnW - 92, 18);
 
-    const triX = Math.max(-btnW / 2 + 40, -label.width / 2 - 16);
+    const triX = Math.max(-btnW / 2 + 34, -label.displayWidth / 2 - 12);
     const tri = this.add.graphics();
     tri.fillStyle(0xffffff, 1);
     tri.fillTriangle(triX - 8, -14, triX - 8, 14, triX + 15, 0);
@@ -377,24 +381,24 @@ export class HomeScene extends Phaser.Scene {
     const crownCount = villageState.crownCount || 0;
     const doneSteps = getCompletedRestorationSteps(villageState.buildings);
 
-    let villageLine = 'Restore buildings ★';
+    let villageLine = t('home.villageRestore');
     if (giftCount > 0) {
-      villageLine = 'Free daily gift ready!';
+      villageLine = t('home.villageGiftReady');
     } else if (nextBuild) {
-      villageLine = `Build now (${availStars} ★ ready)`;
+      villageLine = t('home.villageBuildReady', { n: availStars });
     } else if (crownCount >= VILLAGES.length) {
-      villageLine = `All ${VILLAGES.length} kingdoms rebuilt!`;
+      villageLine = t('home.villageAllRebuilt', { n: VILLAGES.length });
     } else if (doneSteps > 0) {
-      villageLine = `${availStars} ★ saved to build`;
+      villageLine = t('home.villageStarsSaved', { n: availStars });
     }
 
     const todayKey = getLocalDateKey();
     const dailyStatus = progressStore.getDailyStatus(todayKey);
-    let dailyLine = 'Win bonus ★ every day';
+    let dailyLine = t('home.dailyWinBonus');
     if (dailyStatus.completedToday) {
-      dailyLine = `Done today · ${dailyStatus.effectiveStreak}d streak ✓`;
+      dailyLine = t('home.dailyDoneStreak', { n: dailyStatus.effectiveStreak });
     } else if (dailyStatus.effectiveStreak > 0) {
-      dailyLine = `Play today · ${dailyStatus.effectiveStreak}d streak`;
+      dailyLine = t('home.dailyPlayStreak', { n: dailyStatus.effectiveStreak });
     }
 
     const vIconKey = this.textures.exists('village_fountain_3') ? 'village_fountain_3' : ASSET_KEYS.star;
@@ -410,7 +414,7 @@ export class HomeScene extends Phaser.Scene {
       glowTint: nextBuild || giftCount > 0 ? 0xffdf6b : 0,
       iconKey: vIconKey,
       iconSize: 60,
-      title: 'My Village',
+      title: t('home.myVillage'),
       titleStroke: '#3a1d08',
       subtitle: villageLine,
       subtitleCol: nextBuild || giftCount > 0 ? '#fff18c' : '#ffe8c2',
@@ -435,7 +439,7 @@ export class HomeScene extends Phaser.Scene {
       iconKey: flameKey,
       iconSize: 58,
       iconTint: dailyStatus.completedToday ? 0xb5ffc8 : null,
-      title: 'Daily Challenge',
+      title: t('home.dailyChallenge'),
       titleStroke: '#11354a',
       subtitle: dailyLine,
       subtitleCol: dailyStatus.completedToday ? '#a8ffc0' : '#ffeaa3',
@@ -486,31 +490,31 @@ export class HomeScene extends Phaser.Scene {
     if (cfg.iconTint) icon.setTint(cfg.iconTint);
     card.add(icon);
 
-    card.add(
-      this.add
-        .text(0, 18, cfg.title, {
-          fontFamily: FONTS.ui,
-          fontSize: '24px',
-          fontStyle: '800',
-          color: '#fff8e7',
-          stroke: cfg.titleStroke,
-          strokeThickness: 5,
-        })
-        .setOrigin(0.5)
-    );
+    const titleTxt = this.add
+      .text(0, 18, cfg.title, {
+        fontFamily: FONTS.ui,
+        fontSize: '24px',
+        fontStyle: '800',
+        color: '#fff8e7',
+        stroke: cfg.titleStroke,
+        strokeThickness: 5,
+      })
+      .setOrigin(0.5);
+    fitText(titleTxt, w - 28, 16);
+    card.add(titleTxt);
 
-    card.add(
-      this.add
-        .text(0, 49, cfg.subtitle, {
-          fontFamily: FONTS.ui,
-          fontSize: '15px',
-          fontStyle: '800',
-          color: cfg.subtitleCol,
-          stroke: cfg.subtitleStroke,
-          strokeThickness: 3,
-        })
-        .setOrigin(0.5)
-    );
+    const subTxt = this.add
+      .text(0, 49, cfg.subtitle, {
+        fontFamily: FONTS.ui,
+        fontSize: '15px',
+        fontStyle: '800',
+        color: cfg.subtitleCol,
+        stroke: cfg.subtitleStroke,
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5);
+    fitText(subTxt, w - 24, 11);
+    card.add(subTxt);
 
     const hit = this.add.rectangle(0, 0, w, h, 0x000000, 0.001).setInteractive({ useHandCursor: true });
     hit.on('pointerdown', () => this.tweens.add({ targets: card, scale: 0.95, duration: 75 }));

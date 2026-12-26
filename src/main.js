@@ -42,6 +42,7 @@ const config = {
 };
 
 const game = new Phaser.Game(config);
+applyDocumentLang();
 
 let resizeRaf = 0;
 const syncGameViewport = () => {

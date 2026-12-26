@@ -1,3 +1,5 @@
+import { getFontFamily, getLang, isRtl, t } from '../i18n/index.js';
+
 const MODAL_ID = 'jv-privacy-modal';
 
 /**
@@ -12,11 +14,17 @@ export function openPrivacyPolicyModal() {
     return;
   }
 
+  const rtl = isRtl();
+  const lang = getLang();
+  const uiFont = getFontFamily('ui', lang);
+
   const overlay = document.createElement('div');
   overlay.id = MODAL_ID;
   overlay.setAttribute('role', 'dialog');
   overlay.setAttribute('aria-modal', 'true');
-  overlay.setAttribute('aria-label', 'Privacy Policy');
+  overlay.setAttribute('aria-label', t('settings.privacyPolicy'));
+  overlay.setAttribute('dir', rtl ? 'rtl' : 'ltr');
+  overlay.setAttribute('lang', lang);
   overlay.tabIndex = -1;
   overlay.style.cssText = [
     'position:fixed',
@@ -41,7 +49,7 @@ export function openPrivacyPolicyModal() {
     'border-radius:18px',
     'overflow:hidden',
     'box-shadow:0 20px 60px rgba(0,0,0,0.45)',
-    'font-family:"Plus Jakarta Sans",system-ui,sans-serif',
+    `font-family:${uiFont}`,
   ].join(';');
 
   const header = document.createElement('div');
@@ -56,7 +64,7 @@ export function openPrivacyPolicyModal() {
   ].join(';');
 
   const title = document.createElement('strong');
-  title.textContent = 'Privacy Policy';
+  title.textContent = t('settings.privacyPolicy');
   title.style.cssText = 'font-size:17px;letter-spacing:0.01em;';
 
   const actions = document.createElement('div');
@@ -64,7 +72,7 @@ export function openPrivacyPolicyModal() {
 
   const standaloneLink = document.createElement('a');
   standaloneLink.href = '/privacy-policy.html';
-  standaloneLink.textContent = 'Open Page';
+  standaloneLink.textContent = t('common.openPage');
   standaloneLink.rel = 'noopener';
   standaloneLink.style.cssText = [
     'color:#ffe7b3',
@@ -75,7 +83,7 @@ export function openPrivacyPolicyModal() {
 
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
-  closeBtn.textContent = 'Close';
+  closeBtn.textContent = t('common.close');
   closeBtn.style.cssText = [
     'cursor:pointer',
     'border:2px solid #ffdfad',
@@ -85,6 +93,7 @@ export function openPrivacyPolicyModal() {
     'font-weight:800',
     'padding:6px 14px',
     'border-radius:10px',
+    `font-family:${uiFont}`,
   ].join(';');
 
   const iframe = document.createElement('iframe');

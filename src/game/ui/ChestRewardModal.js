@@ -1,11 +1,12 @@
 import Phaser from 'phaser';
 import { ASSET_KEYS, FONTS, VIEWPORT } from '../config/gameConfig.js';
 import { soundManager } from '../assets/SoundManager.js';
+import { fitText, getBoosterLabel, t } from '../i18n/index.js';
 
 const BOOSTER_DISPLAY = {
-  hammer: { key: ASSET_KEYS.boosterHammer, label: 'Hammer' },
-  shuffle: { key: ASSET_KEYS.boosterShuffle, label: 'Shuffle' },
-  freeSwap: { key: ASSET_KEYS.boosterSwap, label: 'Free Swap' },
+  hammer: { key: ASSET_KEYS.boosterHammer },
+  shuffle: { key: ASSET_KEYS.boosterShuffle },
+  freeSwap: { key: ASSET_KEYS.boosterSwap },
 };
 
 const CONFETTI_COLORS = [0xff4b6e, 0xffcf33, 0x3ad3ff, 0x45e874, 0xc36eff, 0xff8c2b, 0xffffff];
@@ -194,17 +195,17 @@ export function openChestRewardModal(scene, claimResult, options = {}) {
     if (qty > 0) {
       giftItems.push({
         iconKey: BOOSTER_DISPLAY[bKey].key,
-        name: BOOSTER_DISPLAY[bKey].label,
+        name: getBoosterLabel(bKey),
         qtyLabel: `+${qty}`,
-        subLabel: qty > 1 ? `${qty} Boosters` : '1 Booster',
+        subLabel: qty > 1 ? t('map.manyBoosters', { n: qty }) : t('map.oneBooster'),
       });
     }
   });
   giftItems.push({
     iconKey: ASSET_KEYS.heart,
-    name: heartAdded > 0 ? 'Heart' : 'Heart (Full)',
+    name: heartAdded > 0 ? t('lives.heart') : t('lives.heartFull'),
     qtyLabel: '+1',
-    subLabel: heartAdded > 0 ? 'Refilled!' : 'Max 5/5',
+    subLabel: heartAdded > 0 ? t('lives.refilled') : t('lives.maxHearts'),
   });
 
   const cols = Math.min(giftItems.length, 2);
@@ -239,27 +240,27 @@ export function openChestRewardModal(scene, claimResult, options = {}) {
   plate.fillRoundedRect(-cw / 2 + pad, -ch / 2 + pad, cw - pad * 2, ch - pad * 2, 18);
   card.add(plate);
 
-  card.add(
-    scene.add
-      .text(0, -ch / 2 + 54, `Chapter ${chapterNum} Chest!`, {
-        fontFamily: FONTS.display,
-        fontSize: '36px',
-        fontStyle: '700',
-        color: '#246b37',
-      })
-      .setOrigin(0.5)
-  );
+  const chestTitle = scene.add
+    .text(0, -ch / 2 + 54, t('map.chapterChest', { n: chapterNum }), {
+      fontFamily: FONTS.display,
+      fontSize: '36px',
+      fontStyle: '700',
+      color: '#246b37',
+    })
+    .setOrigin(0.5);
+  fitText(chestTitle, cw - 68, 22);
+  card.add(chestTitle);
 
-  card.add(
-    scene.add
-      .text(0, -ch / 2 + 94, `Level ${levelId} Milestone Rewards Added`, {
-        fontFamily: FONTS.ui,
-        fontSize: '16px',
-        fontStyle: '800',
-        color: '#7a4b21',
-      })
-      .setOrigin(0.5)
-  );
+  const chestSub = scene.add
+    .text(0, -ch / 2 + 94, t('map.chestSubtitle', { n: levelId }), {
+      fontFamily: FONTS.ui,
+      fontSize: '16px',
+      fontStyle: '800',
+      color: '#7a4b21',
+    })
+    .setOrigin(0.5);
+  fitText(chestSub, cw - 68, 12);
+  card.add(chestSub);
 
   const gridTopY = -ch / 2 + 128 + tileH / 2;
   giftItems.forEach((item, idx) => {
@@ -290,27 +291,27 @@ export function openChestRewardModal(scene, claimResult, options = {}) {
         .setOrigin(0, 0.5)
     );
 
-    card.add(
-      scene.add
-        .text(tx - 10, ty + 10, item.name, {
-          fontFamily: FONTS.ui,
-          fontSize: '17px',
-          fontStyle: '800',
-          color: '#43250c',
-        })
-        .setOrigin(0, 0.5)
-    );
+    const nameTxt = scene.add
+      .text(tx - 10, ty + 10, item.name, {
+        fontFamily: FONTS.ui,
+        fontSize: '17px',
+        fontStyle: '800',
+        color: '#43250c',
+      })
+      .setOrigin(0, 0.5);
+    fitText(nameTxt, tileW / 2 + 12 - 14, 12);
+    card.add(nameTxt);
 
-    card.add(
-      scene.add
-        .text(tx - 10, ty + 32, item.subLabel, {
-          fontFamily: FONTS.ui,
-          fontSize: '13px',
-          fontStyle: '700',
-          color: '#805730',
-        })
-        .setOrigin(0, 0.5)
-    );
+    const subTxt = scene.add
+      .text(tx - 10, ty + 32, item.subLabel, {
+        fontFamily: FONTS.ui,
+        fontSize: '13px',
+        fontStyle: '700',
+        color: '#805730',
+      })
+      .setOrigin(0, 0.5);
+    fitText(subTxt, tileW / 2 + 12 - 14, 10);
+    card.add(subTxt);
   });
 
   // Claim / Awesome button
@@ -345,18 +346,18 @@ export function openChestRewardModal(scene, claimResult, options = {}) {
   bg.lineStyle(2.5, 0xfff5d1, 0.72);
   bg.strokeRoundedRect(-bw / 2 + 2, -bh / 2 + 2, bw - 4, bh - 4, 18);
   claimBtn.add(bg);
-  claimBtn.add(
-    scene.add
-      .text(0, -1, 'Awesome!', {
-        fontFamily: FONTS.ui,
-        fontSize: '26px',
-        fontStyle: '800',
-        color: '#ffffff',
-        stroke: '#0a4a22',
-        strokeThickness: 5,
-      })
-      .setOrigin(0.5)
-  );
+  const awesomeTxt = scene.add
+    .text(0, -1, t('common.awesome'), {
+      fontFamily: FONTS.ui,
+      fontSize: '26px',
+      fontStyle: '800',
+      color: '#ffffff',
+      stroke: '#0a4a22',
+      strokeThickness: 5,
+    })
+    .setOrigin(0.5);
+  fitText(awesomeTxt, bw - 34, 16);
+  claimBtn.add(awesomeTxt);
   const bHit = scene.add.rectangle(0, 0, bw, bh, 0x000000, 0.001).setInteractive({ useHandCursor: true });
   bHit.on('pointerdown', () => scene.tweens.add({ targets: claimBtn, scale: 0.94, duration: 65 }));
   bHit.on('pointerout', () => scene.tweens.add({ targets: claimBtn, scale: 1, duration: 80 }));

@@ -3,6 +3,7 @@ import { ASSET_KEYS, fitCoverSprite, FONTS, VIEWPORT } from '../config/gameConfi
 import { soundManager } from '../assets/SoundManager.js';
 import { piAuth } from '../core/PiAuth.js';
 import { openPrivacyPolicyModal } from '../ui/PrivacyModal.js';
+import { fitText, t } from '../i18n/index.js';
 
 /**
  * First-launch Welcome screen for Jewel Vault:
@@ -170,7 +171,7 @@ export class WelcomeScene extends Phaser.Scene {
     this.logoGroup.add(titleMain);
 
     const subtitle = this.add
-      .text(0, 50, '100 Levels · Forest Island Adventure', {
+      .text(0, 50, t('welcome.subtitle'), {
         fontFamily: FONTS.ui,
         fontSize: '20px',
         fontStyle: '800',
@@ -179,6 +180,7 @@ export class WelcomeScene extends Phaser.Scene {
         strokeThickness: 5,
       })
       .setOrigin(0.5);
+    fitText(subtitle, pw - 44, 13);
     this.logoGroup.add(subtitle);
 
     this.tweens.add({
@@ -239,15 +241,16 @@ export class WelcomeScene extends Phaser.Scene {
     );
 
     this.piButtonLabel = this.add
-      .text(20, -1, 'Sign in with Pi', {
+      .text(22, -1, t('welcome.signInPi'), {
         fontFamily: FONTS.ui,
-        fontSize: '27px',
+        fontSize: '26px',
         fontStyle: '800',
         color: '#fff8e7',
         stroke: '#2c1045',
         strokeThickness: 5,
       })
       .setOrigin(0.5);
+    fitText(this.piButtonLabel, bw - 96, 16);
     this.piButton.add(this.piButtonLabel);
 
     const hit = this.add
@@ -284,7 +287,7 @@ export class WelcomeScene extends Phaser.Scene {
 
     const guestY = btnY + 128;
     const guestLink = this.add
-      .text(0, guestY, 'Play as Guest', {
+      .text(0, guestY, t('welcome.playAsGuest'), {
         fontFamily: FONTS.ui,
         fontSize: '23px',
         fontStyle: '800',
@@ -326,7 +329,8 @@ export class WelcomeScene extends Phaser.Scene {
 
   _refreshUi(state) {
     if (this.piButtonLabel) {
-      this.piButtonLabel.setText(state.loading ? 'Signing in…' : 'Sign in with Pi');
+      this.piButtonLabel.setText(state.loading ? t('welcome.signingIn') : t('welcome.signInPi'));
+      fitText(this.piButtonLabel, 280, 16);
     }
     if (this.errorText) {
       if (state.lastError) {
@@ -340,7 +344,7 @@ export class WelcomeScene extends Phaser.Scene {
   _buildPrivacyLink() {
     this.privacyGroup = this.add.container(VIEWPORT.centerX, VIEWPORT.height - 54).setDepth(6);
     const privacyLink = this.add
-      .text(0, 0, 'Privacy Policy', {
+      .text(0, 0, t('welcome.privacyPolicy'), {
         fontFamily: FONTS.ui,
         fontSize: '18px',
         fontStyle: '700',

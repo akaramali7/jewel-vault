@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { ASSET_KEYS, FONTS, VIEWPORT } from '../config/gameConfig.js';
 import { soundManager } from '../assets/SoundManager.js';
 import { MAX_LIVES, progressStore } from '../core/ProgressStore.js';
+import { fitText, t } from '../i18n/index.js';
 
 /**
  * Compact carved-wood & ruby heart pill displaying current hearts (0..5)
@@ -44,7 +45,7 @@ export function createLivesPill(scene, x, y, options = {}) {
   container.add(countText);
 
   const timerText = scene.add
-    .text(18, 0, 'FULL', {
+    .text(18, 0, t('common.full'), {
       fontFamily: FONTS.ui,
       fontSize: '17px',
       fontStyle: '800',
@@ -66,7 +67,8 @@ export function createLivesPill(scene, x, y, options = {}) {
       heartImg.clearTint();
       timerText.setColor(state.isFull ? '#ffe99c' : '#fff5d8');
     }
-    timerText.setText(state.label);
+    timerText.setText(state.isFull ? t('common.full') : state.label);
+    fitText(timerText, w - 58, 11);
   };
   refresh();
 
@@ -175,23 +177,25 @@ export function openOutOfHeartsModal(scene, options = {}) {
   card.add(heartCountBadge);
 
   const titleText = scene.add
-    .text(0, -ch / 2 + 190, 'Out of Hearts', {
+    .text(0, -ch / 2 + 190, t('lives.outOfHearts'), {
       fontFamily: FONTS.display,
       fontSize: '40px',
       fontStyle: '700',
       color: '#8f2d1e',
     })
     .setOrigin(0.5);
+  fitText(titleText, cw - 72, 24);
   card.add(titleText);
 
   const bodyText = scene.add
-    .text(0, -ch / 2 + 244, 'Hearts refill every 30 minutes,\neven while the game is closed.', {
+    .text(0, -ch / 2 + 244, t('lives.refillNote'), {
       fontFamily: FONTS.ui,
       fontSize: '18px',
       fontStyle: '700',
       color: '#5a3a1e',
       align: 'center',
       lineSpacing: 5,
+      wordWrap: { width: cw - 76 },
     })
     .setOrigin(0.5);
   card.add(bodyText);
@@ -208,13 +212,14 @@ export function openOutOfHeartsModal(scene, options = {}) {
   card.add(tb);
 
   const timerCaption = scene.add
-    .text(0, timerBoxY - 14, 'NEXT HEART IN', {
+    .text(0, timerBoxY - 14, t('lives.nextHeartIn'), {
       fontFamily: FONTS.ui,
       fontSize: '13px',
       fontStyle: '800',
       color: '#8a5d36',
     })
     .setOrigin(0.5);
+  fitText(timerCaption, 260, 10);
   card.add(timerCaption);
 
   const timerValue = scene.add
@@ -263,18 +268,18 @@ export function openOutOfHeartsModal(scene, options = {}) {
     g.strokeRoundedRect(-bw / 2 + 2, -bh / 2 + 2, bw - 4, bh - 4, 16);
     b.add(g);
 
-    b.add(
-      scene.add
-        .text(0, -1, label, {
-          fontFamily: FONTS.ui,
-          fontSize: '24px',
-          fontStyle: '800',
-          color: '#ffffff',
-          stroke: rimCol,
-          strokeThickness: 4,
-        })
-        .setOrigin(0.5)
-    );
+    const btnTxt = scene.add
+      .text(0, -1, label, {
+        fontFamily: FONTS.ui,
+        fontSize: '24px',
+        fontStyle: '800',
+        color: '#ffffff',
+        stroke: rimCol,
+        strokeThickness: 4,
+      })
+      .setOrigin(0.5);
+    fitText(btnTxt, bw - 26, 14);
+    b.add(btnTxt);
 
     const hit = scene.add.rectangle(0, 0, bw, bh, 0x000000, 0.001).setInteractive({ useHandCursor: true });
     hit.on('pointerdown', () => scene.tweens.add({ targets: b, scale: 0.94, duration: 70 }));
@@ -290,10 +295,10 @@ export function openOutOfHeartsModal(scene, options = {}) {
 
   const btnY = ch / 2 - 70;
   if (returnScene) {
-    card.add(makeBtn(-98, btnY, 174, 60, 'OK', true, () => closeModal(false)));
-    card.add(makeBtn(98, btnY, 174, 60, 'Back to Map', false, () => closeModal(true)));
+    card.add(makeBtn(-98, btnY, 174, 60, t('common.ok'), true, () => closeModal(false)));
+    card.add(makeBtn(98, btnY, 174, 60, t('lives.backToMap'), false, () => closeModal(true)));
   } else {
-    card.add(makeBtn(0, btnY, 240, 62, 'OK', true, () => closeModal(false)));
+    card.add(makeBtn(0, btnY, 240, 62, t('common.ok'), true, () => closeModal(false)));
   }
 
   const refresh = () => {
@@ -302,15 +307,18 @@ export function openOutOfHeartsModal(scene, options = {}) {
     heartCountBadge.setText(String(state.count));
     if (state.count > 0) {
       heartIcon.clearTint();
-      titleText.setText('Heart Ready!').setColor('#246b37');
-      timerCaption.setText(state.isFull ? 'HEARTS STATUS' : 'NEXT HEART IN');
-      timerValue.setText(state.isFull ? 'FULL' : state.label).setColor('#246b37');
+      titleText.setText(t('lives.heartReady')).setColor('#246b37');
+      timerCaption.setText(state.isFull ? t('lives.heartsStatus') : t('lives.nextHeartIn'));
+      timerValue.setText(state.isFull ? t('common.full') : state.label).setColor('#246b37');
     } else {
       heartIcon.setTint(0x9a8c8c);
-      titleText.setText('Out of Hearts').setColor('#8f2d1e');
-      timerCaption.setText('NEXT HEART IN');
+      titleText.setText(t('lives.outOfHearts')).setColor('#8f2d1e');
+      timerCaption.setText(t('lives.nextHeartIn'));
       timerValue.setText(state.label).setColor('#3c210e');
     }
+    fitText(titleText, cw - 72, 24);
+    fitText(timerCaption, 260, 10);
+    fitText(timerValue, 260, 18);
   };
   refresh();
 

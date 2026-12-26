@@ -1,10 +1,11 @@
 import { PI_CONFIG } from '../config/gameConfig.js';
+import { t } from '../i18n/index.js';
 
 const USER_STORAGE_KEY = 'jewel_vault_pi_user_v1';
 const PENDING_PAYMENT_KEY = 'jewel_vault_pending_pi_payment_v1';
 const PI_SCOPES = ['username', 'payments'];
 
-function extractErrorMessage(err, fallback = 'Something went wrong. Please try again.') {
+function extractErrorMessage(err, fallback = t('piErrors.generic')) {
   if (!err) return fallback;
   if (typeof err === 'string') return err.trim().slice(0, 180) || fallback;
   if (typeof err.message === 'string' && err.message.trim()) return err.message.trim().slice(0, 180);
@@ -246,7 +247,7 @@ class PiAuthService {
     this.init();
     const pi = this._getPiSdk();
     if (!pi || typeof pi.createPayment !== 'function') {
-      const message = 'Open in Pi Browser to complete Pi payments.';
+      const message = t('piErrors.sdkPayUnavailable');
       return { ok: false, stage: 'sdk_unavailable', message, error: message };
     }
 
@@ -275,7 +276,7 @@ class PiAuthService {
               if (!res.ok || data?.success === false) {
                 const msg = extractErrorMessage(
                   data,
-                  `Payment approval failed (HTTP ${res.status}).`
+                  t('piErrors.approveFailed', { status: res.status })
                 );
                 if (userCallbacks.onError) userCallbacks.onError(new Error(msg));
                 finish({ ok: false, stage: 'approve', message: msg, error: msg, paymentId });
@@ -285,7 +286,7 @@ class PiAuthService {
                 userCallbacks.onReadyForServerApproval(paymentId, data);
               }
             } catch (err) {
-              const msg = extractErrorMessage(err, 'Could not reach server to approve payment.');
+              const msg = extractErrorMessage(err, t('piErrors.approveNetwork'));
               if (userCallbacks.onError) userCallbacks.onError(err);
               finish({ ok: false, stage: 'approve', message: msg, error: err, paymentId });
             }
@@ -302,7 +303,7 @@ class PiAuthService {
               if (!res.ok || data?.success !== true) {
                 const msg = extractErrorMessage(
                   data,
-                  `Payment completion failed (HTTP ${res.status}).`
+                  t('piErrors.completeFailed', { status: res.status })
                 );
                 if (userCallbacks.onError) userCallbacks.onError(new Error(msg));
                 finish({ ok: false, stage: 'complete', message: msg, error: msg, paymentId, txid });
@@ -313,23 +314,23 @@ class PiAuthService {
               }
               finish({ ok: true, paymentId, txid, result: data });
             } catch (err) {
-              const msg = extractErrorMessage(err, 'Could not reach server to complete payment.');
+              const msg = extractErrorMessage(err, t('piErrors.completeNetwork'));
               if (userCallbacks.onError) userCallbacks.onError(err);
               finish({ ok: false, stage: 'complete', message: msg, error: err, paymentId, txid });
             }
           },
           onCancel: (paymentId) => {
             if (userCallbacks.onCancel) userCallbacks.onCancel(paymentId);
-            finish({ ok: false, cancelled: true, message: 'Payment cancelled.', paymentId });
+            finish({ ok: false, cancelled: true, message: t('piErrors.paymentCancelled'), paymentId });
           },
           onError: (error, payment) => {
-            const msg = extractErrorMessage(error, 'Payment failed. Please try again.');
+            const msg = extractErrorMessage(error, t('piErrors.paymentFailed'));
             if (userCallbacks.onError) userCallbacks.onError(error, payment);
             finish({ ok: false, stage: 'sdk', message: msg, error, payment });
           },
         });
       } catch (err) {
-        const msg = extractErrorMessage(err, 'Could not start Pi payment.');
+        const msg = extractErrorMessage(err, t('piErrors.paymentStartFailed'));
         finish({ ok: false, stage: 'sdk', message: msg, error: err });
       }
     });
@@ -337,13 +338,13 @@ class PiAuthService {
 
   async authenticate() {
     if (this.loading) {
-      return { ok: false, reason: 'busy', message: 'Sign-in already in progress.' };
+      return { ok: false, reason: 'busy', message: t('piErrors.signInBusy') };
     }
 
     this.lastError = '';
     const pi = this._getPiSdk();
     if (!pi || typeof pi.authenticate !== 'function') {
-      this.lastError = 'Open in Pi Browser to sign in — guests can play anytime.';
+      this.lastError = t('piErrors.sdkAuthUnavailable');
       this._notify();
       return { ok: false, reason: 'sdk_unavailable', message: this.lastError };
     }
@@ -360,7 +361,7 @@ class PiAuthService {
 
       const username = this._sanitizeUsername(authResult?.user?.username);
       if (!username) {
-        this.lastError = 'Could not read your Pi username. Please try again.';
+        this.lastError = t('piErrors.readUsernameFailed');
         this.loading = false;
         this._notify();
         return { ok: false, reason: 'invalid_user', message: this.lastError };
@@ -380,8 +381,8 @@ class PiAuthService {
     } catch (err) {
       const detail = extractErrorMessage(err, '');
       this.lastError = detail
-        ? `Pi sign-in failed: ${detail}`
-        : 'Sign-in cancelled or unavailable. You can play as a guest.';
+        ? t('piErrors.signInFailed', { detail })
+        : t('piErrors.signInCancelled');
       this.sessionAuthenticated = false;
       this.loading = false;
       this._notify();

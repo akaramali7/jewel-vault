@@ -3,6 +3,7 @@ import { ASSET_KEYS, ASSET_PATHS, FONTS, VIEWPORT } from '../config/gameConfig.j
 import { generateAllProceduralTextures } from '../assets/JewelArt.js';
 import { ensureVillageTextures, ensureWorldMapTextures } from '../assets/VillageArt.js';
 import { piAuth } from '../core/PiAuth.js';
+import { applyDocumentLang, ensureLangFontsLoaded, t } from '../i18n/index.js';
 
 /**
  * BootScene preloads artwork, builds procedural high-DPI jewel & mechanic textures,
@@ -26,7 +27,7 @@ export class BootScene extends Phaser.Scene {
     redrawBg();
 
     const loadingText = this.add
-      .text(VIEWPORT.centerX, VIEWPORT.centerY, 'Loading Jewel Vault…', {
+      .text(VIEWPORT.centerX, VIEWPORT.centerY, t('common.loading'), {
         fontFamily: FONTS.ui,
         fontSize: '26px',
         fontStyle: '700',
@@ -63,6 +64,7 @@ export class BootScene extends Phaser.Scene {
     ensureVillageTextures(this);
     ensureWorldMapTextures(this);
     piAuth.init();
+    applyDocumentLang();
 
     const startEntry = () => {
       if (piAuth.isAuthenticated()) {
@@ -73,20 +75,19 @@ export class BootScene extends Phaser.Scene {
       this.scene.start('WelcomeScene');
     };
 
-    if (document.fonts && document.fonts.ready) {
-      let started = false;
-      const safeStart = () => {
-        if (started) return;
-        started = true;
-        startEntry();
-      };
-      const timer = setTimeout(safeStart, 450);
-      document.fonts.ready.then(() => {
-        clearTimeout(timer);
-        safeStart();
-      });
-    } else {
+    let started = false;
+    const safeStart = () => {
+      if (started) return;
+      started = true;
       startEntry();
-    }
+    };
+    const timer = setTimeout(safeStart, 700);
+    Promise.allSettled([
+      ensureLangFontsLoaded(),
+      document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve(),
+    ]).then(() => {
+      clearTimeout(timer);
+      safeStart();
+    });
   }
 }

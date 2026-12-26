@@ -14,6 +14,7 @@ import { getLocalDateKey } from '../config/dailyConfig.js';
 import { progressStore } from '../core/ProgressStore.js';
 import { soundManager } from '../assets/SoundManager.js';
 import { ensureWorldMapTextures } from '../assets/VillageArt.js';
+import { fitText, getVillageField, isRtl, t, tList } from '../i18n/index.js';
 
 /**
  * Village World Map Scene:
@@ -135,34 +136,34 @@ export class VillageWorldScene extends Phaser.Scene {
     sg.fillRoundedRect(-sw / 2 + 14, -sh / 2 + 7, sw - 28, 14, 7);
     titleSign.add(sg);
 
-    titleSign.add(
-      this.add
-        .text(0, -10, 'VILLAGE WORLD', {
-          fontFamily: FONTS.ui,
-          fontSize: '25px',
-          fontStyle: '800',
-          color: '#fff8e7',
-          stroke: '#522a0d',
-          strokeThickness: 5,
-        })
-        .setOrigin(0.5)
-    );
+    const worldTitle = this.add
+      .text(0, -10, t('villageWorld.title'), {
+        fontFamily: FONTS.ui,
+        fontSize: '25px',
+        fontStyle: '800',
+        color: '#fff8e7',
+        stroke: '#522a0d',
+        strokeThickness: 5,
+      })
+      .setOrigin(0.5);
+    fitText(worldTitle, sw - 28, 15);
+    titleSign.add(worldTitle);
 
     const state = progressStore.getVillageState();
     const crowns = progressStore.getVillageCrownCount();
     const doneSteps = getCompletedWorldSteps(state.buildings);
     const totalSteps = getTotalWorldSteps();
 
-    titleSign.add(
-      this.add
-        .text(0, 15, `Crowns ${crowns}/${VILLAGES.length}  ·  ${doneSteps}/${totalSteps} Restored`, {
-          fontFamily: FONTS.ui,
-          fontSize: '13.5px',
-          fontStyle: '800',
-          color: '#ffebb8',
-        })
-        .setOrigin(0.5)
-    );
+    const worldSub = this.add
+      .text(0, 15, t('villageWorld.subtitle', { crowns, total: VILLAGES.length, done: doneSteps, steps: totalSteps }), {
+        fontFamily: FONTS.ui,
+        fontSize: '13.5px',
+        fontStyle: '800',
+        color: '#ffebb8',
+      })
+      .setOrigin(0.5);
+    fitText(worldSub, sw - 28, 10);
+    titleSign.add(worldSub);
 
     // Available Stars Badge (Top Right)
     const starBadge = this.add.container(VIEWPORT.hudRight - 90, 58).setDepth(20);
@@ -300,46 +301,47 @@ export class VillageWorldScene extends Phaser.Scene {
       plaque.strokeRoundedRect(-pw / 2 + 4, 58, pw - 8, ph - 8, 11);
       node.add(plaque);
 
-      const titleLabel = unlocked ? v.name : `${v.name} · ???`;
-      node.add(
-        this.add
-          .text(0, 74, titleLabel, {
-            fontFamily: FONTS.display,
-            fontSize: '19px',
-            fontStyle: '700',
-            color: unlocked ? '#44220a' : '#dce7f7',
-          })
-          .setOrigin(0.5)
-      );
+      const vName = getVillageField(v.id, 'name', v.name);
+      const titleLabel = unlocked ? vName : t('villageWorld.lockedName', { name: vName });
+      const nodeTitle = this.add
+        .text(0, 74, titleLabel, {
+          fontFamily: FONTS.display,
+          fontSize: '19px',
+          fontStyle: '700',
+          color: unlocked ? '#44220a' : '#dce7f7',
+        })
+        .setOrigin(0.5);
+      fitText(nodeTitle, pw - 22, 13);
+      node.add(nodeTitle);
 
-      let subText = 'Complete previous village';
+      let subText = t('villageWorld.completePrev');
       let subColor = '#9cb1cc';
       if (unlocked) {
         if (giftReady) {
-          subText = 'Daily Free Gift Ready!';
+          subText = t('villageWorld.giftReady');
           subColor = '#b85a00';
         } else if (complete) {
-          subText = 'Complete ✓ · Visit Anytime';
+          subText = t('villageWorld.completeVisit');
           subColor = '#1d7d3f';
         } else if (canBuild) {
-          subText = `${doneSteps}/${totalSteps} · Ready to Build ★`;
+          subText = t('villageWorld.readyToBuild', { done: doneSteps, total: totalSteps });
           subColor = '#1d7d3f';
         } else {
-          subText = `${doneSteps}/${totalSteps} Restored`;
+          subText = t('villageWorld.restoredProgress', { done: doneSteps, total: totalSteps });
           subColor = '#7d522a';
         }
       }
 
-      node.add(
-        this.add
-          .text(0, 97, subText, {
-            fontFamily: FONTS.ui,
-            fontSize: '13.5px',
-            fontStyle: '800',
-            color: subColor,
-          })
-          .setOrigin(0.5)
-      );
+      const nodeSub = this.add
+        .text(0, 97, subText, {
+          fontFamily: FONTS.ui,
+          fontSize: '13.5px',
+          fontStyle: '800',
+          color: subColor,
+        })
+        .setOrigin(0.5);
+      fitText(nodeSub, pw - 20, 10);
+      node.add(nodeSub);
 
       // Bouncing Daily Free Gift Chest badge on completed villages with unclaimed daily gift
       if (giftReady) {
@@ -385,7 +387,9 @@ export class VillageWorldScene extends Phaser.Scene {
             yoyo: true,
             repeat: 2,
           });
-          this._luluSay(`${v.silhouetteHint} ${v.lockedHint}`, 'curious', true);
+          const sil = getVillageField(v.id, 'silhouetteHint', v.silhouetteHint);
+          const lockH = getVillageField(v.id, 'lockedHint', v.lockedHint);
+          this._luluSay(`${sil} ${lockH}`, 'curious', true);
           return;
         }
         this.soundMgr.playSelect();
@@ -422,19 +426,20 @@ export class VillageWorldScene extends Phaser.Scene {
     bubble.fillTriangle(bx + 6, by + 54, bx - 16, by + 68, bx + 6, by + 82);
     container.add(bubble);
 
-    container.add(
-      this.add
-        .text(bx + 22, by + 23, 'Lulu · World Guide', {
-          fontFamily: FONTS.ui,
-          fontSize: '14px',
-          fontStyle: '800',
-          color: '#207a42',
-        })
-        .setOrigin(0, 0.5)
-    );
+    const rtl = isRtl();
+    const luluNameTxt = this.add
+      .text(rtl ? bx + bw - 22 : bx + 22, by + 23, t('villageWorld.luluGuide'), {
+        fontFamily: FONTS.ui,
+        fontSize: '14px',
+        fontStyle: '800',
+        color: '#207a42',
+      })
+      .setOrigin(rtl ? 1 : 0, 0.5);
+    fitText(luluNameTxt, bw - 44, 11);
+    container.add(luluNameTxt);
 
     this.luluSpeechText = this.add
-      .text(bx + 22, by + 72, '', {
+      .text(rtl ? bx + bw - 22 : bx + 22, by + 72, '', {
         fontFamily: FONTS.ui,
         fontSize: '17px',
         fontStyle: '700',
@@ -442,7 +447,7 @@ export class VillageWorldScene extends Phaser.Scene {
         wordWrap: { width: bw - 42 },
         lineSpacing: 4,
       })
-      .setOrigin(0, 0.5);
+      .setOrigin(rtl ? 1 : 0, 0.5);
     container.add(this.luluSpeechText);
 
     this.luluSprite = this.add
@@ -463,7 +468,9 @@ export class VillageWorldScene extends Phaser.Scene {
     this.luluSprite.on('pointerup', () => {
       this.soundMgr.unlock();
       this.soundMgr.playSelect();
-      const line = LULU_LINES.tapChatter[this.chatterIndex % LULU_LINES.tapChatter.length];
+      const lines = tList('village.luluLines.tapChatter');
+      const source = lines.length > 0 ? lines : LULU_LINES.tapChatter;
+      const line = source[this.chatterIndex % source.length];
       this.chatterIndex += 1;
       this._luluSay(line, 'curious', true);
     });
@@ -526,7 +533,7 @@ export class VillageWorldScene extends Phaser.Scene {
       const unlockedV = VILLAGES.find((v) => v.id === this.newlyUnlockedId);
       if (unlockedV) {
         this._luluSay(
-          `${unlockedV.name} is now open! Tap the glowing island to begin exploring!`,
+          t('villageWorld.unlockedSpeech', { name: getVillageField(unlockedV.id, 'name', unlockedV.name) }),
           'excited',
           true
         );
@@ -535,12 +542,12 @@ export class VillageWorldScene extends Phaser.Scene {
     }
     if (giftCount > 0) {
       this._luluSay(
-        `You have ${giftCount} daily free ${giftCount === 1 ? 'gift' : 'gifts'} waiting in completed villages! Tap the gift chest badge to claim!`,
+        t('villageWorld.giftsWaitingSpeech', { n: giftCount }),
         'excited',
         true
       );
       return;
     }
-    this._luluSay(LULU_LINES.worldIntro, 'happy', false);
+    this._luluSay(t('village.luluLines.worldIntro'), 'happy', false);
   }
 }

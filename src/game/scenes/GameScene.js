@@ -31,6 +31,14 @@ import {
   createHandSwipeGuide,
 } from '../ui/TutorialOverlay.js';
 import { createLivesPill, openOutOfHeartsModal } from '../ui/LivesUi.js';
+import {
+  fitText,
+  getBombLabel,
+  getBoosterLabel,
+  getChapterBadge,
+  getChapterTitle,
+  t,
+} from '../i18n/index.js';
 
 const JEWEL_DISPLAY_SIZE = 72;
 const JEWEL_BASE_SCALE = JEWEL_DISPLAY_SIZE / 256;
@@ -462,7 +470,7 @@ export class GameScene extends Phaser.Scene {
 
     // Top bar: Title + subtitle stacked cleanly left, Lives pill center-right, circular buttons right
     this.levelTitleText = this.add
-      .text(28, 46, `Level ${this.level.id}`, {
+      .text(28, 46, t('common.level', { n: this.level.id }), {
         fontFamily: FONTS.display,
         fontSize: '32px',
         fontStyle: '700',
@@ -472,6 +480,7 @@ export class GameScene extends Phaser.Scene {
       })
       .setOrigin(0, 0.5);
     this.levelTitleText.setShadow(0, 4, 'rgba(42,22,8,0.42)', 6, true, true);
+    fitText(this.levelTitleText, 240, 18);
     this.topHudGroup.add(this.levelTitleText);
 
     this.chapterSubtitle = this.add
@@ -546,13 +555,14 @@ export class GameScene extends Phaser.Scene {
     this.topHudGroup.add(movesWell);
 
     this.movesDialLabel = this.add
-      .text(dialX + dialW / 2, dialY + 26, 'MOVES', {
+      .text(dialX + dialW / 2, dialY + 26, t('common.moves'), {
         fontFamily: FONTS.ui,
         fontSize: '14px',
         fontStyle: '800',
         color: '#7a4b22',
       })
       .setOrigin(0.5);
+    fitText(this.movesDialLabel, dialW - 14, 10);
     this.topHudGroup.add(this.movesDialLabel);
 
     this.movesText = this.add
@@ -574,7 +584,7 @@ export class GameScene extends Phaser.Scene {
     const sw = px + pw - 24 - sx;
 
     const scoreLbl = this.add
-      .text(sx, py + 94, 'SCORE', {
+      .text(sx, py + 94, t('common.score'), {
         fontFamily: FONTS.ui,
         fontSize: '14px',
         fontStyle: '800',
@@ -583,6 +593,7 @@ export class GameScene extends Phaser.Scene {
         strokeThickness: 3,
       })
       .setOrigin(0, 0.5);
+    fitText(scoreLbl, 66, 10);
     this.topHudGroup.add(scoreLbl);
 
     this.scoreText = this.add
@@ -656,7 +667,7 @@ export class GameScene extends Phaser.Scene {
         iconKey = ASSET_KEYS.moss;
       } else if (goal.type === 'score') {
         iconKey = ASSET_KEYS.star;
-        labelHint = 'Goal ';
+        labelHint = t('common.goalPrefix');
       }
 
       const icon = this.add.image(30, 0, iconKey).setDisplaySize(38, 38);
@@ -672,6 +683,7 @@ export class GameScene extends Phaser.Scene {
           strokeThickness: 4,
         })
         .setOrigin(0, 0.5);
+      fitText(text, Math.max(48, slotW - 72), 13);
       box.add(text);
 
       this.goalContainer.add(box);
@@ -889,9 +901,9 @@ export class GameScene extends Phaser.Scene {
     this.boosterBar.add(tray);
 
     const defs = [
-      { key: BOOSTER_TYPES.HAMMER, label: 'Hammer', iconKey: ASSET_KEYS.boosterHammer, x: -162 },
-      { key: BOOSTER_TYPES.SHUFFLE, label: 'Shuffle', iconKey: ASSET_KEYS.boosterShuffle, x: 0 },
-      { key: BOOSTER_TYPES.FREE_SWAP, label: 'Free Swap', iconKey: ASSET_KEYS.boosterSwap, x: 162 },
+      { key: BOOSTER_TYPES.HAMMER, label: getBoosterLabel('hammer'), iconKey: ASSET_KEYS.boosterHammer, x: -162 },
+      { key: BOOSTER_TYPES.SHUFFLE, label: getBoosterLabel('shuffle'), iconKey: ASSET_KEYS.boosterShuffle, x: 0 },
+      { key: BOOSTER_TYPES.FREE_SWAP, label: getBoosterLabel('freeSwap'), iconKey: ASSET_KEYS.boosterSwap, x: 162 },
     ];
 
     this.boosterWidgets = {};
@@ -930,6 +942,7 @@ export class GameScene extends Phaser.Scene {
           strokeThickness: 3,
         })
         .setOrigin(0.5);
+      fitText(label, 118, 10);
       btn.add(label);
 
       const badge = this.add.graphics();
@@ -1027,9 +1040,10 @@ export class GameScene extends Phaser.Scene {
     if (this.swipeHintText) {
       const msg =
         key === BOOSTER_TYPES.HAMMER
-          ? 'Tap any jewel or obstacle to smash!'
-          : 'Swap any two adjacent jewels free!';
-      this.swipeHintText.setText(msg).setAlpha(1).setVisible(true);
+          ? t('game.hintHammer')
+          : t('game.hintFreeSwap');
+      this.swipeHintText.setFontSize('20px').setText(msg).setAlpha(1).setVisible(true);
+      fitText(this.swipeHintText, VIEWPORT.width - 48, 13);
     }
   }
 
@@ -1227,23 +1241,32 @@ export class GameScene extends Phaser.Scene {
     if (this.boosterBar) this._refreshBoosterHud();
     this._refreshLivesHud();
 
+    const chapterNum = this.level.chapterNum || Math.floor((this.level.id - 1) / 10) + 1;
+    const twistId = this.level.twistId || (this.level.twist && this.level.twist.id);
+
     if (this.levelTitleText) {
-      this.levelTitleText.setText(this.isDaily ? 'Daily Challenge' : `Level ${this.level.id}`);
+      this.levelTitleText.setText(this.isDaily ? t('daily.title') : t('common.level', { n: this.level.id }));
       this.levelTitleText.setFontSize(this.isDaily ? '28px' : '32px');
+      fitText(this.levelTitleText, 260, 18);
     }
     if (this.movesDialLabel) {
-      this.movesDialLabel.setText(this.level.isTimed ? 'TIME' : 'MOVES');
+      this.movesDialLabel.setFontSize('14px');
+      this.movesDialLabel.setText(this.level.isTimed ? t('common.time') : t('common.moves'));
+      fitText(this.movesDialLabel, 118, 10);
     }
     if (this.chapterSubtitle) {
       const tag = this.isDaily
-        ? this.level.mechanicBadge
+        ? (twistId ? t(`daily.twists.${twistId}.shortTag`) : this.level.mechanicBadge)
         : this.level.isBreather
-          ? 'Breather'
+          ? t('game.breather')
           : this.level.isMilestone
-            ? 'Milestone'
-            : this.level.mechanicBadge || this.level.chapterTitle;
-      this.chapterSubtitle.setText(tag);
+            ? t('game.milestone')
+            : this.level.mechanicBadge
+              ? (getChapterBadge(chapterNum) || this.level.mechanicBadge)
+              : (getChapterTitle(chapterNum) || this.level.chapterTitle);
       this.chapterSubtitle.setFontSize('15px');
+      this.chapterSubtitle.setText(tag);
+      fitText(this.chapterSubtitle, 260, 11);
     }
 
     if (this.scoreText) this.scoreText.setText('0');
@@ -1255,13 +1278,14 @@ export class GameScene extends Phaser.Scene {
 
     if (this.swipeHintText) {
       const hintLine = this.isDaily
-        ? this.level.twist.luluTip
+        ? (twistId ? t(`daily.twists.${twistId}.luluTip`) : this.level.twist.luluTip)
         : this.level.mechanicBadge
-          ? `New: ${this.level.mechanicBadge}`
+          ? t('game.hintNew', { badge: getChapterBadge(chapterNum) || this.level.mechanicBadge })
           : this.level.isBreather
-            ? 'Extra moves breather level'
-            : 'Swipe adjacent jewels to match 3';
-      this.swipeHintText.setText(hintLine).setAlpha(0.95).setVisible(true);
+            ? t('game.hintBreather')
+            : t('game.hintDefault');
+      this.swipeHintText.setFontSize('20px').setText(hintLine).setAlpha(0.95).setVisible(true);
+      fitText(this.swipeHintText, VIEWPORT.width - 48, 13);
     }
 
     this.sprites = Array.from({ length: this.level.rows }, () => Array(this.level.cols).fill(null));
@@ -2861,33 +2885,33 @@ export class GameScene extends Phaser.Scene {
 
     // Expressive combo & blast messages!
     if (blastLabel) {
-      this._showToast(blastLabel);
+      this._showToast(getBombLabel(blastLabel));
     } else if (chainCombo >= 2) {
       const label =
         chainCombo >= 5
-          ? `UNSTOPPABLE! ${chainCombo}×`
+          ? t('game.combos.unstoppable', { n: chainCombo })
           : chainCombo === 4
-            ? 'Amazing! 4×'
+            ? t('game.combos.amazing')
             : chainCombo === 3
-              ? 'Super! 3×'
-              : 'Combo 2×';
+              ? t('game.combos.super')
+              : t('game.combos.combo2');
       this._showToast(label);
       this.cameras.main.shake(95, Math.min(0.0045, 0.0017 * chainCombo));
     } else if (bombSpawns.size > 0) {
       const firstBomb = Array.from(bombSpawns.values())[0];
       const msg =
         firstBomb.special === SPECIAL_TYPES.COLOR
-          ? 'Color Bomb!'
+          ? t('game.bombs.colorBomb')
           : firstBomb.special === SPECIAL_TYPES.AREA
-            ? 'Area Bomb!'
-            : 'Line Bomb!';
+            ? t('game.bombs.areaBomb')
+            : t('game.bombs.lineBomb');
       this._showToast(msg);
       this.cameras.main.shake(95, 0.003);
     } else if (maxCluster >= 5) {
-      this._showToast('Brilliant!');
+      this._showToast(t('game.combos.brilliant'));
       this.cameras.main.shake(110, 0.0036);
     } else if (maxCluster === 4) {
-      this._showToast('Great!');
+      this._showToast(t('game.combos.great'));
       this.cameras.main.shake(80, 0.002);
     }
 
@@ -2929,7 +2953,7 @@ export class GameScene extends Phaser.Scene {
       triggered.add(key);
       bombQueue.push({ row, col, special: sp, color: val });
     }
-    const label = bombQueue.length > 0 ? this._expandBombQueue(bombQueue, triggered, clearSet, cellDelays) : 'Smash!';
+    const label = bombQueue.length > 0 ? this._expandBombQueue(bombQueue, triggered, clearSet, cellDelays) : t('game.bombs.smash');
     this._executeClearWave(clearSet, new Map(), 1, 80, 3, label, null, cellDelays);
   }
 
@@ -3413,7 +3437,7 @@ export class GameScene extends Phaser.Scene {
   _performShuffle() {
     const runId = this.runId;
     this.state = STATE.SHUFFLING;
-    this._showToast('Shuffling…');
+    this._showToast(t('game.shuffling'));
     this.soundMgr.playShuffle();
 
     this.engine.shuffleBoard();
@@ -3522,7 +3546,11 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
-    this._showToast(isTimed ? `+${ptsPerUnit} Time Bonus!` : `+${SCORING.moveBonusPoints} Move Bonus!`);
+    this._showToast(
+      isTimed
+        ? t('game.timeBonusToast', { n: ptsPerUnit })
+        : t('game.moveBonusToast', { n: SCORING.moveBonusPoints })
+    );
     let step = 0;
     const chunkPerTick = isTimed ? Math.max(1, Math.ceil(this.timeLeft / 14)) : 1;
 
@@ -3731,11 +3759,14 @@ export class GameScene extends Phaser.Scene {
     if (!this.toastText) return;
     const baseY = BOARD_CONFIG.originY + BOARD_CONFIG.innerSize / 2 - 20;
     this.tweens.killTweensOf(this.toastText);
-    this.toastText.setText(message).setAlpha(0).setScale(0.62).setY(baseY + 20);
+    this.toastText.setFontSize('50px').setText(message).setAlpha(0).setY(baseY + 20);
+    fitText(this.toastText, VIEWPORT.width - 60, 22);
+    const fitScale = this.toastText.scaleX || 1;
+    this.toastText.setScale(fitScale * 0.62);
     this.tweens.add({
       targets: this.toastText,
       alpha: 1,
-      scale: 1.06,
+      scale: fitScale * 1.06,
       y: baseY,
       duration: 180,
       ease: 'Back.easeOut',
@@ -3743,7 +3774,7 @@ export class GameScene extends Phaser.Scene {
         this.tweens.add({
           targets: this.toastText,
           alpha: 0,
-          scale: 0.94,
+          scale: fitScale * 0.94,
           y: baseY - 46,
           delay: 520,
           duration: 300,
@@ -3804,6 +3835,7 @@ export class GameScene extends Phaser.Scene {
         strokeThickness: 4,
       })
       .setOrigin(0.5);
+    fitText(t, w - 26, 13);
     btn.add(t);
 
     const hit = this.add.rectangle(0, 0, w, h, 0x000000, 0.001).setInteractive({ useHandCursor: true });
@@ -3860,6 +3892,7 @@ export class GameScene extends Phaser.Scene {
         strokeThickness: 4,
       })
       .setOrigin(0.5);
+    fitText(labelText, w - 92, 14);
     btn.add(labelText);
 
     const hit = this.add.rectangle(0, 0, w, h, 0x000000, 0.001).setInteractive({ useHandCursor: true });
@@ -3938,59 +3971,61 @@ export class GameScene extends Phaser.Scene {
 
     const modalTitle = this.isDaily
       ? isWin
-        ? 'Daily Clear!'
+        ? t('game.dailyClear')
         : this.level.isTimed
-          ? "Time's Up!"
-          : 'Out of Moves'
+          ? t('game.timesUp')
+          : t('game.outOfMoves')
       : isWin
-        ? `Level ${this.level.id} Clear!`
-        : 'Out of Moves';
+        ? t('game.levelClear', { n: this.level.id })
+        : t('game.outOfMoves');
 
-    card.add(
-      this.add
-        .text(0, -ch / 2 + 72, modalTitle, {
-          fontFamily: FONTS.display,
-          fontSize: '42px',
-          fontStyle: '700',
-          color: isWin ? '#246b37' : '#8f2d1e',
-        })
-        .setOrigin(0.5)
-    );
+    const titleTextObj = this.add
+      .text(0, -ch / 2 + 72, modalTitle, {
+        fontFamily: FONTS.display,
+        fontSize: '42px',
+        fontStyle: '700',
+        color: isWin ? '#246b37' : '#8f2d1e',
+      })
+      .setOrigin(0.5);
+    fitText(titleTextObj, cw - 68, 24);
+    card.add(titleTextObj);
 
     const remainingSummary = () => {
       const labels = {
-        score: 'pts',
-        collect: 'gems',
-        ice: 'ice',
-        chest: 'chests',
-        crown: 'crowns',
-        lock: 'locks',
-        moss: 'moss',
+        score: t('common.goalUnits.pts'),
+        collect: t('common.goalUnits.gems'),
+        ice: t('common.goalUnits.ice'),
+        chest: t('common.goalUnits.chests'),
+        crown: t('common.goalUnits.crowns'),
+        lock: t('common.goalUnits.locks'),
+        moss: t('common.goalUnits.moss'),
       };
       const parts = (this.level.goals || [])
         .map((g) => ({ g, rem: this._getGoalRemaining(g) }))
         .filter((x) => x.rem > 0)
         .map((x) => `${formatNumber(x.rem)} ${labels[x.g.type] || x.g.type}`);
-      const budgetPrefix = this.level.isTimed ? '0:00 left' : '0 moves left';
-      return parts.length > 0 ? `${budgetPrefix} · Needed: ${parts.join(', ')}` : `${budgetPrefix} after all cascades`;
+      const budgetPrefix = this.level.isTimed ? t('game.timeLeftZero') : t('game.movesLeftZero');
+      return parts.length > 0
+        ? t('game.neededSummary', { budget: budgetPrefix, parts: parts.join(', ') })
+        : t('game.afterCascades', { budget: budgetPrefix });
     };
 
     let outcomeSubtitle;
     if (isWin && this.isDaily && this.lastDailyResult) {
       const dRes = this.lastDailyResult;
       outcomeSubtitle = dRes.alreadyClaimed
-        ? `Daily Twist Cleared · Streak: ${dRes.streak} Day${dRes.streak === 1 ? '' : 's'}`
-        : `Streak: Day ${dRes.streak}! · +${dRes.starsEarned} Village Stars`;
+        ? t('game.dailyWinReplay', { n: dRes.streak })
+        : t('game.dailyWinReward', { day: dRes.streak, stars: dRes.starsEarned });
     } else if (isWin && this.level.isTimed) {
       outcomeSubtitle =
         this.lastUnusedMoves > 0
-          ? `Goal Completed! · +${formatNumber(this.lastMoveBonus)} time bonus (${this.lastUnusedMoves}s left)`
-          : 'Goal Completed just in time!';
+          ? t('game.winTimeBonus', { bonus: formatNumber(this.lastMoveBonus), left: this.lastUnusedMoves })
+          : t('game.winTimeJust');
     } else {
       outcomeSubtitle = isWin
         ? this.lastUnusedMoves > 0
-          ? `Goal Completed! · +${formatNumber(this.lastMoveBonus)} move bonus (${this.lastUnusedMoves} left)`
-          : 'Goal Completed on your final move!'
+          ? t('game.winMoveBonus', { bonus: formatNumber(this.lastMoveBonus), left: this.lastUnusedMoves })
+          : t('game.winMoveLast')
         : remainingSummary();
     }
 
@@ -4038,7 +4073,7 @@ export class GameScene extends Phaser.Scene {
 
     card.add(
       this.add
-        .text(0, statY - 6, 'SCORE', {
+        .text(0, statY - 6, t('common.score'), {
           fontFamily: FONTS.ui,
           fontSize: '15px',
           fontStyle: '800',
@@ -4063,23 +4098,32 @@ export class GameScene extends Phaser.Scene {
       let replayMsg = '';
       let replayColor = '#6e4722';
       if (replayInfo.starGain > 0) {
-        replayMsg = `New Best! +${replayInfo.starGain} Village ★ · Best: ${'★'.repeat(replayInfo.bestStars)}`;
+        replayMsg = t('game.newBest', {
+          gain: replayInfo.starGain,
+          stars: '★'.repeat(replayInfo.bestStars),
+        });
         replayColor = '#1d7536';
       } else if (replayInfo.bestStars > earnedStars) {
-        replayMsg = `Best Kept: ${'★'.repeat(replayInfo.bestStars)} · High Score: ${formatNumber(replayInfo.bestScore)}`;
+        replayMsg = t('game.bestKept', {
+          stars: '★'.repeat(replayInfo.bestStars),
+          score: formatNumber(replayInfo.bestScore),
+        });
       } else {
-        replayMsg = `Best Record: ${'★'.repeat(replayInfo.bestStars)} · High Score: ${formatNumber(replayInfo.bestScore)}`;
+        replayMsg = t('game.bestRecord', {
+          stars: '★'.repeat(replayInfo.bestStars),
+          score: formatNumber(replayInfo.bestScore),
+        });
       }
-      card.add(
-        this.add
-          .text(0, replayY, replayMsg, {
-            fontFamily: FONTS.ui,
-            fontSize: '16px',
-            fontStyle: '800',
-            color: replayColor,
-          })
-          .setOrigin(0.5)
-      );
+      const replayTextObj = this.add
+        .text(0, replayY, replayMsg, {
+          fontFamily: FONTS.ui,
+          fontSize: '16px',
+          fontStyle: '800',
+          color: replayColor,
+        })
+        .setOrigin(0.5);
+      fitText(replayTextObj, cw - 64, 11);
+      card.add(replayTextObj);
     }
 
     if (isWin && Array.isArray(earnedBoosters) && earnedBoosters.length > 0) {
@@ -4088,11 +4132,6 @@ export class GameScene extends Phaser.Scene {
         shuffle: ASSET_KEYS.boosterShuffle,
         freeSwap: ASSET_KEYS.boosterSwap,
       };
-      const nameMap = {
-        hammer: 'Hammer',
-        shuffle: 'Shuffle',
-        freeSwap: 'Free Swap',
-      };
       const rewardY = !this.isDaily && replayInfo?.isReplay ? statY + 118 : statY + 104;
       const shown = earnedBoosters.slice(0, 3);
       const spacing = shown.length === 1 ? 0 : shown.length === 2 ? 160 : 142;
@@ -4100,13 +4139,14 @@ export class GameScene extends Phaser.Scene {
         const bx = (idx - (shown.length - 1) / 2) * spacing;
         const ic = this.add.image(bx - 38, rewardY, iconMap[bKey] || ASSET_KEYS.star).setDisplaySize(34, 34);
         const lb = this.add
-          .text(bx - 16, rewardY, `+1 ${nameMap[bKey] || ''}`, {
+          .text(bx - 16, rewardY, `+1 ${getBoosterLabel(bKey)}`, {
             fontFamily: FONTS.ui,
             fontSize: '16px',
             fontStyle: '800',
             color: '#246b37',
           })
           .setOrigin(0, 0.5);
+        fitText(lb, spacing ? Math.max(82, spacing - 42) : 180, 11);
         card.add([ic, lb]);
       });
     }
@@ -4128,19 +4168,19 @@ export class GameScene extends Phaser.Scene {
           ch / 2 - 142,
           312,
           68,
-          'Visit Jewel Village',
+          t('game.visitVillage'),
           true,
           true,
           () => this.scene.start('VillageScene')
         )
       );
       card.add(
-        this._makeModalButton(-90, ch / 2 - 64, 166, 56, 'Replay', false, true, () =>
+        this._makeModalButton(-90, ch / 2 - 64, 166, 56, t('common.replay'), false, true, () =>
           this._requireLifeOrModal(() => this.resetLevel())
         )
       );
       card.add(
-        this._makeModalButton(90, ch / 2 - 64, 166, 56, 'Levels', false, true, () => this.scene.start('MapScene'))
+        this._makeModalButton(90, ch / 2 - 64, 166, 56, t('common.levels'), false, true, () => this.scene.start('MapScene'))
       );
     } else if (isWin) {
       card.add(
@@ -4149,7 +4189,7 @@ export class GameScene extends Phaser.Scene {
           ch / 2 - 142,
           312,
           68,
-          hasNext ? 'Next Level' : 'Back to Map',
+          hasNext ? t('game.nextLevel') : t('game.backToMap'),
           true,
           true,
           () => {
@@ -4163,26 +4203,26 @@ export class GameScene extends Phaser.Scene {
       );
       if (canBuildVillage) {
         card.add(
-          this._makeModalButton(-158, ch / 2 - 64, 136, 56, 'Replay', false, true, () =>
+          this._makeModalButton(-158, ch / 2 - 64, 136, 56, t('common.replay'), false, true, () =>
             this._requireLifeOrModal(() => this.resetLevel())
           )
         );
         card.add(
-          this._makeModalButton(0, ch / 2 - 64, 152, 56, 'Village ★', false, true, () =>
+          this._makeModalButton(0, ch / 2 - 64, 152, 56, t('game.villageStar'), false, true, () =>
             this.scene.start('VillageScene')
           )
         );
         card.add(
-          this._makeModalButton(158, ch / 2 - 64, 136, 56, 'Map', false, true, () => this.scene.start('MapScene'))
+          this._makeModalButton(158, ch / 2 - 64, 136, 56, t('common.map'), false, true, () => this.scene.start('MapScene'))
         );
       } else {
         card.add(
-          this._makeModalButton(-90, ch / 2 - 64, 166, 56, 'Replay', false, true, () =>
+          this._makeModalButton(-90, ch / 2 - 64, 166, 56, t('common.replay'), false, true, () =>
             this._requireLifeOrModal(() => this.resetLevel())
           )
         );
         card.add(
-          this._makeModalButton(90, ch / 2 - 64, 166, 56, 'Map', false, true, () => this.scene.start('MapScene'))
+          this._makeModalButton(90, ch / 2 - 64, 166, 56, t('common.map'), false, true, () => this.scene.start('MapScene'))
         );
       }
     } else if (showPiExtraMoves) {
@@ -4206,7 +4246,10 @@ export class GameScene extends Phaser.Scene {
         if (!container.scene || !container.active) return;
         paymentBusy = busy;
         const lt = piBtn ? piBtn.getData('labelText') : null;
-        if (lt) lt.setText(labelStr);
+        if (lt) {
+          lt.setFontSize('24px').setText(labelStr);
+          fitText(lt, 344 - 92, 14);
+        }
         if (piBtn) piBtn.setAlpha(busy ? 0.78 : 1);
         secondaryButtons.forEach((b) => b.setAlpha(busy ? 0.5 : 1));
         if (msgStr) {
@@ -4218,28 +4261,28 @@ export class GameScene extends Phaser.Scene {
 
       const handleBuyExtraMoves = async () => {
         if (paymentBusy) return;
-        setBusyUi(true, 'Connecting…', 'Checking Pi sign-in…', false);
+        setBusyUi(true, t('game.connecting'), t('game.checkingSignIn'), false);
 
         if (!piAuth.isSessionAuthenticated()) {
           const authRes = await piAuth.authenticate();
           if (!authRes || !authRes.ok) {
             setBusyUi(
               false,
-              '+5 Moves · 0.1 Pi',
-              (authRes && authRes.message) || 'Pi sign-in failed. Please try again.',
+              t('game.buyMoves'),
+              (authRes && authRes.message) || t('piErrors.signInFailed', { detail: t('piErrors.generic') }),
               true
             );
             return;
           }
         }
 
-        setBusyUi(true, 'Processing…', 'Opening Pi payment…', false);
+        setBusyUi(true, t('game.processing'), t('game.openingPayment'), false);
         const payRes = await piAuth.createPayment(
           {
             amount: 0.1,
             memo: this.isDaily
-              ? `Jewel Vault: +5 Moves (Daily ${this.dailyDateKey})`
-              : `Jewel Vault: +5 Moves (Level ${this.level.id})`,
+              ? t('game.payMemoDaily', { date: this.dailyDateKey })
+              : t('game.payMemoLevel', { n: this.level.id }),
             metadata: {
               type: 'extra_moves',
               moves: 5,
@@ -4248,10 +4291,10 @@ export class GameScene extends Phaser.Scene {
           },
           {
             onReadyForServerApproval: () => {
-              setBusyUi(true, 'Confirm…', 'Approved — confirm payment in Pi…', false);
+              setBusyUi(true, t('game.confirm'), t('game.approvedConfirm'), false);
             },
             onReadyForServerCompletion: () => {
-              setBusyUi(true, 'Finishing…', 'Completing payment…', false);
+              setBusyUi(true, t('game.finishing'), t('game.completingPayment'), false);
             },
           }
         );
@@ -4259,8 +4302,8 @@ export class GameScene extends Phaser.Scene {
         if (!payRes || !payRes.ok) {
           const errMsg =
             (payRes && payRes.message) ||
-            (payRes && payRes.cancelled ? 'Payment cancelled.' : 'Payment failed. Please try again.');
-          setBusyUi(false, '+5 Moves · 0.1 Pi', errMsg, !payRes?.cancelled);
+            (payRes && payRes.cancelled ? t('piErrors.paymentCancelled') : t('piErrors.paymentFailed'));
+          setBusyUi(false, t('game.buyMoves'), errMsg, !payRes?.cancelled);
           return;
         }
 
@@ -4276,16 +4319,16 @@ export class GameScene extends Phaser.Scene {
           this._clearModal();
           this.state = STATE.IDLE;
           this.soundMgr.playBonusTick(5);
-          this._showToast('+5 Moves!');
+          this._showToast(t('game.plusMovesToast'));
           this._scheduleHint();
         }
       };
 
       // Always shown directly above "Try Again" on the Out of Moves screen (no config flag hides it).
-      piBtn = this._makePiPaymentButton(0, ch / 2 - 216, 344, 68, '+5 Moves · 0.1 Pi', handleBuyExtraMoves);
+      piBtn = this._makePiPaymentButton(0, ch / 2 - 216, 344, 68, t('game.buyMoves'), handleBuyExtraMoves);
       card.add(piBtn);
 
-      const tryAgainBtn = this._makeModalButton(0, ch / 2 - 134, 290, 64, 'Try Again', true, false, () => {
+      const tryAgainBtn = this._makeModalButton(0, ch / 2 - 134, 290, 64, t('game.tryAgain'), true, false, () => {
         if (paymentBusy) return;
         this._requireLifeOrModal(() => this.resetLevel());
       });
@@ -4293,18 +4336,18 @@ export class GameScene extends Phaser.Scene {
       card.add(tryAgainBtn);
 
       if (this.isDaily) {
-        const villageBtn = this._makeModalButton(-90, ch / 2 - 60, 166, 54, 'Village', false, false, () => {
+        const villageBtn = this._makeModalButton(-90, ch / 2 - 60, 166, 54, t('game.village'), false, false, () => {
           if (paymentBusy) return;
           this.scene.start('VillageScene');
         });
-        const levelsBtn = this._makeModalButton(90, ch / 2 - 60, 166, 54, 'Levels', false, false, () => {
+        const levelsBtn = this._makeModalButton(90, ch / 2 - 60, 166, 54, t('common.levels'), false, false, () => {
           if (paymentBusy) return;
           this.scene.start('MapScene');
         });
         secondaryButtons.push(villageBtn, levelsBtn);
         card.add([villageBtn, levelsBtn]);
       } else {
-        const mapBtn = this._makeModalButton(0, ch / 2 - 60, 210, 54, 'Map', false, false, () => {
+        const mapBtn = this._makeModalButton(0, ch / 2 - 60, 210, 54, t('common.map'), false, false, () => {
           if (paymentBusy) return;
           this.scene.start('MapScene');
         });
@@ -4313,25 +4356,25 @@ export class GameScene extends Phaser.Scene {
       }
     } else if (this.isDaily) {
       card.add(
-        this._makeModalButton(0, ch / 2 - 134, 290, 68, 'Try Again', true, false, () =>
+        this._makeModalButton(0, ch / 2 - 134, 290, 68, t('game.tryAgain'), true, false, () =>
           this._requireLifeOrModal(() => this.resetLevel())
         )
       );
       card.add(
-        this._makeModalButton(-90, ch / 2 - 60, 166, 54, 'Village', false, false, () =>
+        this._makeModalButton(-90, ch / 2 - 60, 166, 54, t('game.village'), false, false, () =>
           this.scene.start('VillageScene')
         )
       );
       card.add(
-        this._makeModalButton(90, ch / 2 - 60, 166, 54, 'Levels', false, false, () => this.scene.start('MapScene'))
+        this._makeModalButton(90, ch / 2 - 60, 166, 54, t('common.levels'), false, false, () => this.scene.start('MapScene'))
       );
     } else {
       card.add(
-        this._makeModalButton(0, ch / 2 - 134, 290, 68, 'Try Again', true, false, () =>
+        this._makeModalButton(0, ch / 2 - 134, 290, 68, t('game.tryAgain'), true, false, () =>
           this._requireLifeOrModal(() => this.resetLevel())
         )
       );
-      card.add(this._makeModalButton(0, ch / 2 - 60, 210, 54, 'Map', false, false, () => this.scene.start('MapScene')));
+      card.add(this._makeModalButton(0, ch / 2 - 60, 210, 54, t('common.map'), false, false, () => this.scene.start('MapScene')));
     }
 
     const targetScale = fitScale();
