@@ -169,7 +169,98 @@ class PiAuthService {
     this.lastIncompletePayment = record;
     this._savePendingPayment(record);
     this._notify();
+
+    // Notify Vercel serverless /api/incomplete endpoint asynchronously
+    const endpoint = PI_CONFIG.apiEndpoints?.incomplete || '/api/incomplete';
+    try {
+      fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ payment: record }),
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data && data.success && data.status === 'completed') {
+            this.clearIncompletePayment();
+          }
+        })
+        .catch(() => {
+          // Graceful fallback when running offline or in non-serverless dev
+        });
+    } catch {
+      // Ignore network dispatch errors
+    }
   }
+
+  clearIncompletePayment() {
+    this.lastIncompletePayment = null;
+    this._savePendingPayment(null);
+    this._notify();
+  }
+
+  /**
+   * Helper to execute Pi payments using the Vercel /api endpoints
+   * for server-side approval and completion.
+   */
+  async createPayment(paymentData, userCallbacks = {}) {
+    const pi = this._getPiSdk();
+    if (!pi || typeof pi.createPayment !== 'function') {
+      return { ok: false, error: 'Pi SDK createPayment unavailable' };
+    }
+
+    const approveEndpoint = PI_CONFIG.apiEndpoints?.approve || '/api/approve';
+    const completeEndpoint = PI_CONFIG.apiEndpoints?.complete || '/api/complete';
+
+    return new Promise((resolve) => {
+      try {
+        pi.createPayment(paymentData, {
+          onReadyForServerApproval: async (paymentId) => {
+            try {
+              const res = await fetch(approveEndpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ paymentId }),
+              });
+              const data = await res.json();
+              if (userCallbacks.onReadyForServerApproval) {
+                userCallbacks.onReadyForServerApproval(paymentId, data);
+              }
+            } catch (err) {
+              if (userCallbacks.onError) userCallbacks.onError(err);
+            }
+          },
+          onReadyForServerCompletion: async (paymentId, txid) => {
+            try {
+              const res = await fetch(completeEndpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ paymentId, txid }),
+              });
+              const data = await res.json();
+              if (userCallbacks.onReadyForServerCompletion) {
+                userCallbacks.onReadyForServerCompletion(paymentId, txid, data);
+              }
+              resolve({ ok: true, paymentId, txid, result: data });
+            } catch (err) {
+              if (userCallbacks.onError) userCallbacks.onError(err);
+              resolve({ ok: false, error: err });
+            }
+          },
+          onCancel: (paymentId) => {
+            if (userCallbacks.onCancel) userCallbacks.onCancel(paymentId);
+            resolve({ ok: false, cancelled: true, paymentId });
+          },
+          onError: (error, payment) => {
+            if (userCallbacks.onError) userCallbacks.onError(error, payment);
+            resolve({ ok: false, error, payment });
+          },
+        });
+      } catch (err) {
+        resolve({ ok: false, error: err });
+      }
+    });
+  }
+
 
   async authenticate() {
     if (this.loading) {

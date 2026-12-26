@@ -2,8 +2,11 @@ import Phaser from 'phaser';
 import './index.css';
 import { GAME_HEIGHT, GAME_WIDTH } from './game/config/gameConfig.js';
 import { BootScene } from './game/scenes/BootScene.js';
+import { WelcomeScene } from './game/scenes/WelcomeScene.js';
 import { HomeScene } from './game/scenes/HomeScene.js';
 import { MapScene } from './game/scenes/MapScene.js';
+import { VillageWorldScene } from './game/scenes/VillageWorldScene.js';
+import { VillageScene } from './game/scenes/VillageScene.js';
 import { GameScene } from './game/scenes/GameScene.js';
 
 const config = {
@@ -23,7 +26,7 @@ const config = {
   input: {
     activePointers: 1,
   },
-  scene: [BootScene, HomeScene, MapScene, GameScene],
+  scene: [BootScene, WelcomeScene, HomeScene, MapScene, VillageWorldScene, VillageScene, GameScene],
 };
 
 const game = new Phaser.Game(config);

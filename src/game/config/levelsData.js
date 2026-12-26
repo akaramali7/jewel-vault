@@ -463,8 +463,8 @@ function buildLevel(id) {
   const rampMult = 1 + difficulty * 0.14;
   const baseStar1 = (moves * 105 + activeCells.length * 13) * scoreFactor * rampMult;
   const star1 = scoreGoal ? scoreGoal.target : Math.round(baseStar1 / 100) * 100;
-  const star2 = Math.round((star1 * SPAWN_TUNING.star2Multiplier) / 100) * 100;
-  const star3 = Math.round((star1 * SPAWN_TUNING.star3Multiplier) / 100) * 100;
+  const star2 = Math.max(star1 + 100, Math.round((star1 * SPAWN_TUNING.star2Multiplier) / 100) * 100);
+  const star3 = Math.max(star2 + 200, Math.round((star1 * SPAWN_TUNING.star3Multiplier) / 100) * 100);
 
   return {
     id,

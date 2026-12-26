@@ -3,6 +3,15 @@
  * Stores unlocked frontier, best stars (1-3), and best score per level.
  */
 
+import { getLocalDateKey, getYesterdayDateKey } from '../config/dailyConfig.js';
+import {
+  getActiveVillageId,
+  getNextVillage,
+  getVillageById,
+  isVillageComplete,
+  VILLAGES,
+} from '../config/villageConfig.js';
+
 const STORAGE_KEY = 'jewel_vault_progress_v1';
 
 const DEFAULT_BOOSTERS = {
@@ -11,12 +20,101 @@ const DEFAULT_BOOSTERS = {
   freeSwap: 2,
 };
 
+const DEFAULT_VILLAGE = {
+  starsSpent: 0,
+  buildings: {},
+  greetedIntro: false,
+  unlockedVillages: ['forest'],
+  celebrated: {},
+  crowns: {},
+  dailyGiftsClaimed: {},
+  activeVillageId: 'forest',
+};
+
+const DEFAULT_DAILY = {
+  streak: 0,
+  bestStreak: 0,
+  lastCompletedDate: null,
+  completedDates: [],
+  bonusStars: 0,
+};
+
 const DEFAULT_STATE = {
   unlockedMax: 1,
   starsByLevel: {},
   bestScoreByLevel: {},
   boosters: { ...DEFAULT_BOOSTERS },
+  tutorialsSeen: {},
+  village: {
+    ...DEFAULT_VILLAGE,
+    buildings: {},
+    unlockedVillages: ['forest'],
+    celebrated: {},
+    crowns: {},
+    dailyGiftsClaimed: {},
+  },
+  daily: { ...DEFAULT_DAILY, completedDates: [] },
 };
+
+function sanitizeVillageState(rawVillage = {}) {
+  const buildings = {};
+  if (rawVillage.buildings && typeof rawVillage.buildings === 'object') {
+    Object.entries(rawVillage.buildings).forEach(([k, v]) => {
+      buildings[k] = Math.max(0, Math.min(3, Number(v) || 0));
+    });
+  }
+
+  const unlockedSet = new Set(['forest']);
+  if (Array.isArray(rawVillage.unlockedVillages)) {
+    rawVillage.unlockedVillages.forEach((id) => {
+      if (VILLAGES.some((v) => v.id === id)) unlockedSet.add(id);
+    });
+  }
+  // Automatically ensure sequential unlocks if an earlier village is complete
+  for (let i = 0; i < VILLAGES.length - 1; i += 1) {
+    if (isVillageComplete(VILLAGES[i].id, buildings)) {
+      unlockedSet.add(VILLAGES[i + 1].id);
+    }
+  }
+
+  const celebrated = {};
+  if (rawVillage.celebrated && typeof rawVillage.celebrated === 'object') {
+    Object.entries(rawVillage.celebrated).forEach(([k, v]) => {
+      if (v) celebrated[k] = true;
+    });
+  }
+
+  const crowns = {};
+  if (rawVillage.crowns && typeof rawVillage.crowns === 'object') {
+    Object.entries(rawVillage.crowns).forEach(([k, v]) => {
+      if (v) crowns[k] = true;
+    });
+  }
+
+  const dailyGiftsClaimed = {};
+  if (rawVillage.dailyGiftsClaimed && typeof rawVillage.dailyGiftsClaimed === 'object') {
+    Object.entries(rawVillage.dailyGiftsClaimed).forEach(([k, v]) => {
+      if (typeof v === 'string') dailyGiftsClaimed[k] = v;
+    });
+  }
+
+  const unlockedVillages = VILLAGES.map((v) => v.id).filter((id) => unlockedSet.has(id));
+  const rawActive = typeof rawVillage.activeVillageId === 'string' ? rawVillage.activeVillageId : '';
+  const activeVillageId = unlockedSet.has(rawActive)
+    ? rawActive
+    : getActiveVillageId(buildings, unlockedVillages);
+
+  return {
+    starsSpent: Math.max(0, Number(rawVillage.starsSpent) || 0),
+    buildings,
+    greetedIntro: Boolean(rawVillage.greetedIntro),
+    unlockedVillages,
+    celebrated,
+    crowns,
+    dailyGiftsClaimed,
+    activeVillageId,
+  };
+}
 
 export class ProgressStore {
   constructor() {
@@ -26,7 +124,17 @@ export class ProgressStore {
   _load() {
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (!raw) return { ...DEFAULT_STATE, starsByLevel: {}, bestScoreByLevel: {}, boosters: { ...DEFAULT_BOOSTERS } };
+      if (!raw) {
+        return {
+          ...DEFAULT_STATE,
+          starsByLevel: {},
+          bestScoreByLevel: {},
+          boosters: { ...DEFAULT_BOOSTERS },
+          tutorialsSeen: {},
+          village: sanitizeVillageState(),
+          daily: { ...DEFAULT_DAILY, completedDates: [] },
+        };
+      }
       const parsed = JSON.parse(raw);
       const rawBoosters = parsed.boosters && typeof parsed.boosters === 'object' ? parsed.boosters : null;
       const boosters = rawBoosters
@@ -36,15 +144,47 @@ export class ProgressStore {
             freeSwap: Math.max(0, Number(rawBoosters.freeSwap) || 0),
           }
         : { ...DEFAULT_BOOSTERS };
+      const tutorialsSeen =
+        parsed.tutorialsSeen && typeof parsed.tutorialsSeen === 'object'
+          ? { ...parsed.tutorialsSeen }
+          : {};
+
+      const village = sanitizeVillageState(
+        parsed.village && typeof parsed.village === 'object' ? parsed.village : {}
+      );
+
+      const rawDaily = parsed.daily && typeof parsed.daily === 'object' ? parsed.daily : {};
+      const completedDates = Array.isArray(rawDaily.completedDates)
+        ? rawDaily.completedDates.filter((d) => typeof d === 'string').slice(-60)
+        : [];
+      const daily = {
+        streak: Math.max(0, Number(rawDaily.streak) || 0),
+        bestStreak: Math.max(0, Number(rawDaily.bestStreak) || 0),
+        lastCompletedDate: typeof rawDaily.lastCompletedDate === 'string' ? rawDaily.lastCompletedDate : null,
+        completedDates,
+        bonusStars: Math.max(0, Number(rawDaily.bonusStars) || 0),
+      };
+
       return {
         unlockedMax: Math.max(1, Math.min(100, Number(parsed.unlockedMax) || 1)),
         starsByLevel: parsed.starsByLevel && typeof parsed.starsByLevel === 'object' ? { ...parsed.starsByLevel } : {},
         bestScoreByLevel:
           parsed.bestScoreByLevel && typeof parsed.bestScoreByLevel === 'object' ? { ...parsed.bestScoreByLevel } : {},
         boosters,
+        tutorialsSeen,
+        village,
+        daily,
       };
     } catch {
-      return { ...DEFAULT_STATE, starsByLevel: {}, bestScoreByLevel: {}, boosters: { ...DEFAULT_BOOSTERS } };
+      return {
+        ...DEFAULT_STATE,
+        starsByLevel: {},
+        bestScoreByLevel: {},
+        boosters: { ...DEFAULT_BOOSTERS },
+        tutorialsSeen: {},
+        village: sanitizeVillageState(),
+        daily: { ...DEFAULT_DAILY, completedDates: [] },
+      };
     }
   }
 
@@ -101,7 +241,8 @@ export class ProgressStore {
     const clampedStars = Math.max(1, Math.min(3, Math.round(stars)));
     const prevStars = this.getStars(levelId);
     const isFirstWin = prevStars === 0;
-    if (clampedStars > prevStars) {
+    const starsImproved = clampedStars > prevStars;
+    if (starsImproved) {
       this.data.starsByLevel[levelId] = clampedStars;
     }
 
@@ -114,10 +255,10 @@ export class ProgressStore {
       this.data.unlockedMax = levelId + 1;
     }
 
-    // Free booster rewards on winning levels (always 1 on first clear or 3-star, plus extra on milestones!)
+    // Free booster rewards on first win, star improvements, 3-star clears, or milestone levels
     const earnedBoosters = [];
     const order = ['hammer', 'shuffle', 'freeSwap'];
-    if (isFirstWin || clampedStars >= 3 || levelId % 5 === 0) {
+    if (isFirstWin || starsImproved || clampedStars >= 3 || levelId % 5 === 0) {
       const rewardKey = order[(levelId - 1) % order.length];
       this.data.boosters[rewardKey] += 1;
       earnedBoosters.push(rewardKey);
@@ -132,10 +273,302 @@ export class ProgressStore {
     return earnedBoosters;
   }
 
+  /* =========================================================
+   * Jewel Village Journey Meta-Game Persistence
+   * ======================================================= */
+
+  getTotalLifetimeStars() {
+    return this.getTotalStars() + (this.data.daily?.bonusStars || 0);
+  }
+
+  getStarsSpent() {
+    return Math.max(0, Number(this.data.village?.starsSpent) || 0);
+  }
+
+  getAvailableVillageStars() {
+    return Math.max(0, this.getTotalLifetimeStars() - this.getStarsSpent());
+  }
+
+  getBuildingStage(buildingId) {
+    return Math.max(0, Math.min(3, Number(this.data.village?.buildings?.[buildingId]) || 0));
+  }
+
+  isVillageUnlocked(villageId) {
+    return (this.data.village?.unlockedVillages || ['forest']).includes(villageId);
+  }
+
+  getActiveVillageId() {
+    const id = this.data.village?.activeVillageId;
+    if (id && this.isVillageUnlocked(id)) return id;
+    return getActiveVillageId(this.data.village?.buildings, this.data.village?.unlockedVillages);
+  }
+
+  setActiveVillageId(villageId) {
+    if (!this.isVillageUnlocked(villageId)) return;
+    if (!this.data.village) this.data.village = sanitizeVillageState();
+    this.data.village.activeVillageId = villageId;
+    this._save();
+  }
+
+  getVillageCrownCount() {
+    return VILLAGES.filter((v) => Boolean(this.data.village?.crowns?.[v.id])).length;
+  }
+
+  hasVillageCrown(villageId) {
+    return Boolean(this.data.village?.crowns?.[villageId]);
+  }
+
+  isVillageCelebrated(villageId) {
+    return Boolean(this.data.village?.celebrated?.[villageId]);
+  }
+
+  canClaimVillageDailyGift(villageId, todayKey = getLocalDateKey()) {
+    if (!isVillageComplete(villageId, this.data.village?.buildings)) return false;
+    return this.data.village?.dailyGiftsClaimed?.[villageId] !== todayKey;
+  }
+
+  getAvailableVillageGiftCount(todayKey = getLocalDateKey()) {
+    return VILLAGES.filter((v) => this.canClaimVillageDailyGift(v.id, todayKey)).length;
+  }
+
+  claimVillageDailyGift(villageId, todayKey = getLocalDateKey()) {
+    if (!this.canClaimVillageDailyGift(villageId, todayKey)) {
+      return { ok: false, reason: 'already_claimed' };
+    }
+    const village = getVillageById(villageId);
+    const gift = village.dailyGift || { boosters: ['hammer'], stars: 1 };
+    if (!this.data.village) this.data.village = sanitizeVillageState();
+    if (!this.data.village.dailyGiftsClaimed) this.data.village.dailyGiftsClaimed = {};
+    this.data.village.dailyGiftsClaimed[villageId] = todayKey;
+
+    const starsEarned = Math.max(0, Number(gift.stars) || 0);
+    if (starsEarned > 0) {
+      if (!this.data.daily) this.data.daily = { ...DEFAULT_DAILY, completedDates: [] };
+      this.data.daily.bonusStars = (this.data.daily.bonusStars || 0) + starsEarned;
+    }
+
+    const boostersEarned = [];
+    if (Array.isArray(gift.boosters)) {
+      gift.boosters.forEach((bKey) => {
+        if (bKey in this.data.boosters) {
+          this.data.boosters[bKey] += 1;
+          boostersEarned.push(bKey);
+        }
+      });
+    }
+
+    this._save();
+    return {
+      ok: true,
+      starsEarned,
+      boostersEarned,
+      availableStars: this.getAvailableVillageStars(),
+      label: gift.label,
+      luluLine: gift.luluLine,
+    };
+  }
+
+  claimVillageCompletionReward(villageId) {
+    if (!this.data.village) this.data.village = sanitizeVillageState();
+    if (!isVillageComplete(villageId, this.data.village.buildings)) {
+      return { ok: false, reason: 'not_complete' };
+    }
+    if (this.data.village.celebrated?.[villageId]) {
+      return { ok: false, reason: 'already_celebrated' };
+    }
+
+    const village = getVillageById(villageId);
+    if (!this.data.village.celebrated) this.data.village.celebrated = {};
+    if (!this.data.village.crowns) this.data.village.crowns = {};
+    this.data.village.celebrated[villageId] = true;
+    this.data.village.crowns[villageId] = true;
+
+    const next = getNextVillage(villageId);
+    if (next && !this.data.village.unlockedVillages.includes(next.id)) {
+      this.data.village.unlockedVillages.push(next.id);
+    }
+
+    const reward = village.completionReward || { boosters: ['hammer', 'shuffle', 'freeSwap'], bonusStars: 0 };
+    const boostersEarned = [];
+    (reward.boosters || []).forEach((bKey) => {
+      if (bKey in this.data.boosters) {
+        this.data.boosters[bKey] += 1;
+        boostersEarned.push(bKey);
+      }
+    });
+
+    const bonusStars = Math.max(0, Number(reward.bonusStars) || 0);
+    if (bonusStars > 0) {
+      if (!this.data.daily) this.data.daily = { ...DEFAULT_DAILY, completedDates: [] };
+      this.data.daily.bonusStars = (this.data.daily.bonusStars || 0) + bonusStars;
+    }
+
+    // Also record today's gift date only if they hadn't already received a daily gift — leave daily gift claimable tomorrow or today!
+    this._save();
+    return {
+      ok: true,
+      village,
+      nextVillage: next,
+      crownName: village.crownName,
+      boostersEarned,
+      bonusStars,
+      availableStars: this.getAvailableVillageStars(),
+    };
+  }
+
+  getVillageState() {
+    if (!this.data.village) this.data.village = sanitizeVillageState();
+    return {
+      starsSpent: this.getStarsSpent(),
+      availableStars: this.getAvailableVillageStars(),
+      buildings: { ...(this.data.village.buildings || {}) },
+      greetedIntro: Boolean(this.data.village.greetedIntro),
+      unlockedVillages: [...(this.data.village.unlockedVillages || ['forest'])],
+      celebrated: { ...(this.data.village.celebrated || {}) },
+      crowns: { ...(this.data.village.crowns || {}) },
+      dailyGiftsClaimed: { ...(this.data.village.dailyGiftsClaimed || {}) },
+      activeVillageId: this.getActiveVillageId(),
+      crownCount: this.getVillageCrownCount(),
+    };
+  }
+
+  markVillageIntroSeen() {
+    if (!this.data.village) this.data.village = sanitizeVillageState();
+    this.data.village.greetedIntro = true;
+    this._save();
+  }
+
+  upgradeBuilding(buildingId, starCost, maxStage = 3, completionGift = null, villageId = 'forest') {
+    const available = this.getAvailableVillageStars();
+    const curStage = this.getBuildingStage(buildingId);
+    if (curStage >= maxStage || available < starCost) {
+      return { ok: false, reason: curStage >= maxStage ? 'maxed' : 'insufficient_stars' };
+    }
+    if (!this.data.village) this.data.village = sanitizeVillageState();
+    const nextStage = curStage + 1;
+    this.data.village.starsSpent += starCost;
+    this.data.village.buildings[buildingId] = nextStage;
+    this.data.village.activeVillageId = villageId;
+
+    let giftAwarded = null;
+    if (nextStage === maxStage && completionGift && completionGift in this.data.boosters) {
+      this.data.boosters[completionGift] += 1;
+      giftAwarded = completionGift;
+    }
+
+    const villageNowComplete = isVillageComplete(villageId, this.data.village.buildings);
+    if (villageNowComplete) {
+      const next = getNextVillage(villageId);
+      if (next && !this.data.village.unlockedVillages.includes(next.id)) {
+        this.data.village.unlockedVillages.push(next.id);
+      }
+    }
+
+    this._save();
+    return {
+      ok: true,
+      stage: nextStage,
+      availableStars: this.getAvailableVillageStars(),
+      giftBooster: giftAwarded,
+      villageCompletedNow: villageNowComplete && !this.isVillageCelebrated(villageId),
+    };
+  }
+
+  /* =========================================================
+   * Daily Challenge & Streak Persistence
+   * ======================================================= */
+
+  getDailyStatus(todayKey = getLocalDateKey(), yesterdayKey = getYesterdayDateKey()) {
+    const d = this.data.daily || DEFAULT_DAILY;
+    const completedToday = d.lastCompletedDate === todayKey || (d.completedDates || []).includes(todayKey);
+    const activeChain = completedToday || d.lastCompletedDate === yesterdayKey;
+    const effectiveStreak = activeChain ? Math.max(0, d.streak) : 0;
+    const nextClaimStreak = completedToday ? effectiveStreak : effectiveStreak + 1;
+
+    return {
+      completedToday,
+      effectiveStreak,
+      nextClaimStreak,
+      bestStreak: Math.max(d.bestStreak || 0, effectiveStreak),
+      lastCompletedDate: d.lastCompletedDate,
+      bonusStars: d.bonusStars || 0,
+    };
+  }
+
+  recordDailyWin(todayKey = getLocalDateKey(), yesterdayKey = getYesterdayDateKey(), rewardSpec = null) {
+    if (!this.data.daily) {
+      this.data.daily = { ...DEFAULT_DAILY, completedDates: [] };
+    }
+    const d = this.data.daily;
+    const alreadyClaimed = d.lastCompletedDate === todayKey || (d.completedDates || []).includes(todayKey);
+
+    if (alreadyClaimed) {
+      return {
+        alreadyClaimed: true,
+        streak: d.streak,
+        starsEarned: 0,
+        boostersEarned: [],
+      };
+    }
+
+    const nextStreak = d.lastCompletedDate === yesterdayKey ? (d.streak || 0) + 1 : 1;
+    d.streak = nextStreak;
+    d.bestStreak = Math.max(d.bestStreak || 0, nextStreak);
+    d.lastCompletedDate = todayKey;
+    if (!Array.isArray(d.completedDates)) d.completedDates = [];
+    d.completedDates.push(todayKey);
+    if (d.completedDates.length > 60) {
+      d.completedDates = d.completedDates.slice(-60);
+    }
+
+    const starsEarned = Math.max(0, Number(rewardSpec?.stars) || 2);
+    d.bonusStars = (d.bonusStars || 0) + starsEarned;
+
+    const boostersEarned = [];
+    if (Array.isArray(rewardSpec?.boosters)) {
+      rewardSpec.boosters.forEach((bKey) => {
+        if (bKey in this.data.boosters) {
+          this.data.boosters[bKey] += 1;
+          boostersEarned.push(bKey);
+        }
+      });
+    }
+
+    this._save();
+    return {
+      alreadyClaimed: false,
+      streak: nextStreak,
+      starsEarned,
+      boostersEarned,
+    };
+  }
+
+  hasSeenTutorial(key) {
+    if (!key) return false;
+    return Boolean(this.data.tutorialsSeen && this.data.tutorialsSeen[key]);
+  }
+
+  markTutorialSeen(key) {
+    if (!key) return;
+    if (!this.data.tutorialsSeen) this.data.tutorialsSeen = {};
+    this.data.tutorialsSeen[key] = true;
+    this._save();
+  }
+
   resetAll() {
-    this.data = { unlockedMax: 1, starsByLevel: {}, bestScoreByLevel: {}, boosters: { ...DEFAULT_BOOSTERS } };
+    this.data = {
+      unlockedMax: 1,
+      starsByLevel: {},
+      bestScoreByLevel: {},
+      boosters: { ...DEFAULT_BOOSTERS },
+      tutorialsSeen: {},
+      village: { ...DEFAULT_VILLAGE, buildings: {} },
+      daily: { ...DEFAULT_DAILY, completedDates: [] },
+    };
     this._save();
   }
 }
 
 export const progressStore = new ProgressStore();
+
+

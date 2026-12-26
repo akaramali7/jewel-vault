@@ -27,6 +27,34 @@ export default defineConfig(() => {
           }
         },
       },
+      {
+        name: 'dev-api-serverless-middleware',
+        configureServer(server) {
+          server.middlewares.use(async (req, res, next) => {
+            const url = req.url || '';
+            if (!url.startsWith('/api/')) return next();
+            const cleanPath = url.split('?')[0].replace('/api/', '');
+            try {
+              let handlerModule: any;
+              if (cleanPath === 'approve') handlerModule = await server.ssrLoadModule('/api/approve.ts');
+              else if (cleanPath === 'complete') handlerModule = await server.ssrLoadModule('/api/complete.ts');
+              else if (cleanPath === 'incomplete') handlerModule = await server.ssrLoadModule('/api/incomplete.ts');
+              else if (cleanPath === 'payment') handlerModule = await server.ssrLoadModule('/api/payment.ts');
+              else if (cleanPath === 'health') handlerModule = await server.ssrLoadModule('/api/health.ts');
+
+              if (handlerModule && typeof handlerModule.default === 'function') {
+                return handlerModule.default(req, res);
+              }
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ error: 'Serverless Error', message: err?.message }));
+              return;
+            }
+            next();
+          });
+        },
+      },
     ],
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.

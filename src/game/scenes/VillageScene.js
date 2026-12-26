@@ -1,0 +1,1422 @@
+import Phaser from 'phaser';
+import { ASSET_KEYS, FONTS, GAME_HEIGHT, GAME_WIDTH } from '../config/gameConfig.js';
+import {
+  getBuildingById,
+  getNextAffordableBuildingInVillage,
+  getVillageById,
+  getVillageCompletedSteps,
+  getVillageTotalSteps,
+  isVillageComplete,
+  LULU_LINES,
+} from '../config/villageConfig.js';
+import { buildDailyChallengeConfig, getLocalDateKey } from '../config/dailyConfig.js';
+import { progressStore } from '../core/ProgressStore.js';
+import { soundManager } from '../assets/SoundManager.js';
+import { ensureVillageTextures } from '../assets/VillageArt.js';
+import { openDailyChallengeModal } from '../ui/DailyChallengeModal.js';
+
+/**
+ * Jewel Village Scene (supports Forest Village, Frost Town, Desert Oasis, Sky Kingdom):
+ * - Spend earned Stars to restore 5 themed landmarks step-by-step.
+ * - Full-village completion triggers Fireworks, Lulu's story line, a Crown & Boosters, and unlocks the next realm.
+ * - Completed villages can be revisited anytime and grant a daily free gift chest.
+ */
+export class VillageScene extends Phaser.Scene {
+  constructor() {
+    super('VillageScene');
+    this.soundMgr = soundManager;
+    this.villageId = 'forest';
+    this.village = getVillageById('forest');
+    this.selectedBuildingId = 'fountain';
+    this.buildingNodes = new Map();
+    this.starText = null;
+    this.progressText = null;
+    this.luluSprite = null;
+    this.luluSpeechText = null;
+    this.luluSpeakerTag = null;
+    this.drawerContainer = null;
+    this.giftNode = null;
+    this.dailyModal = null;
+    this.celebrationModal = null;
+    this.isAnimatingBuild = false;
+    this.returnScene = 'VillageWorldScene';
+    this.chatterIndex = 0;
+  }
+
+  init(data) {
+    const requested = data && data.villageId ? data.villageId : progressStore.getActiveVillageId();
+    this.villageId = progressStore.isVillageUnlocked(requested) ? requested : 'forest';
+    this.village = getVillageById(this.villageId);
+    progressStore.setActiveVillageId(this.villageId);
+    this.returnScene = data && data.returnScene ? data.returnScene : 'VillageWorldScene';
+  }
+
+  create() {
+    ensureVillageTextures(this, this.village.id);
+    this.isAnimatingBuild = false;
+    this.buildingNodes.clear();
+    this.giftNode = null;
+    this.celebrationModal = null;
+
+    const available = progressStore.getAvailableVillageStars();
+    const state = progressStore.getVillageState();
+    const buildings = this.village.buildings;
+
+    const affordable = getNextAffordableBuildingInVillage(this.village.id, state.buildings, available);
+    if (affordable) {
+      this.selectedBuildingId = affordable.id;
+    } else {
+      const nextIncomplete = buildings.find((b) => progressStore.getBuildingStage(b.id) < b.costs.length);
+      this.selectedBuildingId = nextIncomplete ? nextIncomplete.id : buildings[0].id;
+    }
+
+    this._buildBackdrop();
+    this._buildTopBar();
+    this._buildBuildings();
+    this._buildPlazaDailyGift();
+    this._buildLuluGuide();
+    this._buildRestorationDrawer();
+
+    this._selectBuilding(this.selectedBuildingId, false);
+    this._setInitialLuluGreeting();
+
+    // If a returning player already completed this village before this expansion, trigger celebration now!
+    if (
+      isVillageComplete(this.village.id, state.buildings) &&
+      !progressStore.isVillageCelebrated(this.village.id)
+    ) {
+      this.time.delayedCall(380, () => {
+        if (this.sys && this.sys.isActive()) {
+          this._triggerVillageCelebration();
+        }
+      });
+    }
+
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      if (this.dailyModal) {
+        this.dailyModal.destroy(true);
+        this.dailyModal = null;
+      }
+      if (this.celebrationModal) {
+        this.celebrationModal.destroy(true);
+        this.celebrationModal = null;
+      }
+    });
+  }
+
+  _buildBackdrop() {
+    this.add.image(GAME_WIDTH / 2, GAME_HEIGHT / 2, this.village.backdropKey).setDepth(0);
+
+    this.add
+      .particles(0, 0, ASSET_KEYS.mote, {
+        x: { min: 20, max: GAME_WIDTH - 20 },
+        y: { min: 140, max: 740 },
+        speedX: { min: -10, max: 12 },
+        speedY: { min: -20, max: -6 },
+        scale: { start: 0.2, end: 0.55 },
+        alpha: { start: 0, end: 0.5 },
+        tint: this.village.particleTint || 0xffffff,
+        lifespan: { min: 3800, max: 6600 },
+        frequency: 420,
+        quantity: 1,
+        blendMode: 'ADD',
+      })
+      .setDepth(1.5);
+  }
+
+  _buildTopBar() {
+    // 1. Back button
+    const backBtn = this.add.container(48, 56).setDepth(20);
+    const bBg = this.add.graphics();
+    bBg.fillStyle(0x47250b, 0.55);
+    bBg.fillRoundedRect(-28, -24, 56, 54, 15);
+    bBg.fillStyle(0x592e0f, 1);
+    bBg.fillRoundedRect(-28, -28, 56, 54, 15);
+    bBg.fillGradientStyle(0xc98443, 0xc98443, 0x995d27, 0x995d27, 1);
+    bBg.fillRoundedRect(-25, -25, 50, 48, 13);
+    bBg.fillStyle(0xffdfaa, 0.25);
+    bBg.fillRoundedRect(-20, -21, 40, 13, 7);
+    backBtn.add(bBg);
+
+    const arrow = this.add.graphics();
+    arrow.fillStyle(0xfffdf2, 1);
+    arrow.fillTriangle(-12, 0, -1, -11, -1, 11);
+    arrow.fillRoundedRect(-3, -4.5, 16, 9, 4);
+    backBtn.add(arrow);
+
+    const bHit = this.add.rectangle(0, 0, 62, 62, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+    bHit.on('pointerdown', () => this.tweens.add({ targets: backBtn, scale: 0.9, duration: 70, yoyo: true }));
+    bHit.on('pointerup', () => {
+      if (this.isAnimatingBuild) return;
+      this.soundMgr.unlock();
+      this.soundMgr.playSelect();
+      this.scene.start(this.returnScene);
+    });
+    backBtn.add(bHit);
+
+    // 2. World Map shortcut button
+    const worldBtn = this.add.container(114, 56).setDepth(20);
+    const wBg = this.add.graphics();
+    wBg.fillStyle(0x1e4061, 0.55);
+    wBg.fillRoundedRect(-28, -24, 56, 54, 15);
+    wBg.fillStyle(0x1c4a6b, 1);
+    wBg.fillRoundedRect(-28, -28, 56, 54, 15);
+    wBg.fillGradientStyle(0x3a94c9, 0x3a94c9, 0x206896, 0x206896, 1);
+    wBg.fillRoundedRect(-25, -25, 50, 48, 13);
+    wBg.lineStyle(2, 0xdcf4ff, 0.72);
+    wBg.strokeRoundedRect(-25, -25, 50, 48, 13);
+    worldBtn.add(wBg);
+
+    // Globe vector icon
+    const globe = this.add.graphics();
+    globe.lineStyle(2.4, 0xffffff, 1);
+    globe.strokeCircle(0, -1, 13);
+    globe.strokeEllipse(0, -1, 13, 26);
+    globe.lineBetween(-13, -1, 13, -1);
+    worldBtn.add(globe);
+
+    const wHit = this.add.rectangle(0, 0, 62, 62, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+    wHit.on('pointerdown', () => this.tweens.add({ targets: worldBtn, scale: 0.9, duration: 70, yoyo: true }));
+    wHit.on('pointerup', () => {
+      if (this.isAnimatingBuild) return;
+      this.soundMgr.unlock();
+      this.soundMgr.playSelect();
+      this.scene.start('VillageWorldScene');
+    });
+    worldBtn.add(wHit);
+
+    // 3. Center Title Plaque
+    const titleSign = this.add.container(354, 56).setDepth(20);
+    const sw = 328;
+    const sh = 66;
+    const sg = this.add.graphics();
+    sg.fillStyle(0x3b1e0a, 0.45);
+    sg.fillRoundedRect(-sw / 2, -sh / 2 + 6, sw, sh, 16);
+    sg.fillStyle(0x522a0d, 1);
+    sg.fillRoundedRect(-sw / 2, -sh / 2, sw, sh, 16);
+    sg.fillGradientStyle(0xc57f3d, 0xc57f3d, 0x915422, 0x915422, 1);
+    sg.fillRoundedRect(-sw / 2 + 4, -sh / 2 + 4, sw - 8, sh - 8, 13);
+    sg.fillStyle(0xffe5b8, 0.24);
+    sg.fillRoundedRect(-sw / 2 + 14, -sh / 2 + 7, sw - 28, 14, 7);
+    titleSign.add(sg);
+
+    titleSign.add(
+      this.add
+        .text(0, -8, this.village.name.toUpperCase(), {
+          fontFamily: FONTS.ui,
+          fontSize: '23px',
+          fontStyle: '800',
+          color: '#fff8e7',
+          stroke: '#522a0d',
+          strokeThickness: 5,
+        })
+        .setOrigin(0.5)
+    );
+
+    const state = progressStore.getVillageState();
+    const doneSteps = getVillageCompletedSteps(this.village.id, state.buildings);
+    const totalSteps = getVillageTotalSteps(this.village.id);
+    this.progressText = this.add
+      .text(0, 16, `${doneSteps} / ${totalSteps} Restored`, {
+        fontFamily: FONTS.ui,
+        fontSize: '13.5px',
+        fontStyle: '800',
+        color: '#ffebb8',
+      })
+      .setOrigin(0.5);
+    titleSign.add(this.progressText);
+
+    // 4. Available Stars Badge (Top Right)
+    const starBadge = this.add.container(GAME_WIDTH - 84, 56).setDepth(20);
+    const pg = this.add.graphics();
+    pg.fillStyle(0x286796, 0.85);
+    pg.fillRoundedRect(-56, -22, 122, 44, 22);
+    pg.lineStyle(2.5, 0xfff2cc, 0.72);
+    pg.strokeRoundedRect(-56, -22, 122, 44, 22);
+    starBadge.add(pg);
+
+    starBadge.add(this.add.image(-40, 0, ASSET_KEYS.star).setDisplaySize(40, 40));
+    this.starText = this.add
+      .text(18, 0, String(progressStore.getAvailableVillageStars()), {
+        fontFamily: FONTS.ui,
+        fontSize: '23px',
+        fontStyle: '800',
+        color: '#ffffff',
+        stroke: '#1f4e73',
+        strokeThickness: 4,
+      })
+      .setOrigin(0.5);
+    starBadge.add(this.starText);
+
+    // 5. Daily Challenge Ribbon Button below Stars
+    this._buildDailyShortcut();
+  }
+
+  _buildDailyShortcut() {
+    const todayKey = getLocalDateKey();
+    const dailyStatus = progressStore.getDailyStatus(todayKey);
+    const dailyCfg = buildDailyChallengeConfig(todayKey);
+
+    const pill = this.add.container(GAME_WIDTH - 108, 118).setDepth(20);
+    const pw = 186;
+    const ph = 46;
+    const g = this.add.graphics();
+    g.fillStyle(0x2c1506, 0.5);
+    g.fillRoundedRect(-pw / 2, -ph / 2 + 5, pw, ph, 15);
+    g.fillStyle(dailyStatus.completedToday ? 0x1e6f3a : 0xc86316, 1);
+    g.fillRoundedRect(-pw / 2, -ph / 2, pw, ph, 15);
+    g.lineStyle(2.5, 0xffe69a, 0.88);
+    g.strokeRoundedRect(-pw / 2 + 2, -ph / 2 + 2, pw - 4, ph - 4, 13);
+    pill.add(g);
+
+    pill.add(this.add.image(-pw / 2 + 25, 0, 'icon_flame').setDisplaySize(28, 28));
+
+    const label = dailyStatus.completedToday
+      ? `Daily ✓ · ${dailyStatus.effectiveStreak}d`
+      : `Daily: ${dailyCfg.twist.shortTag}`;
+    pill.add(
+      this.add
+        .text(14, 0, label, {
+          fontFamily: FONTS.ui,
+          fontSize: '14px',
+          fontStyle: '800',
+          color: '#fff9e8',
+          stroke: '#3c1b04',
+          strokeThickness: 3,
+        })
+        .setOrigin(0.5)
+    );
+
+    if (!dailyStatus.completedToday) {
+      this.tweens.add({
+        targets: pill,
+        scale: { from: 1, to: 1.05 },
+        duration: 950,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
+      });
+    }
+
+    const hit = this.add.rectangle(0, 0, pw, ph, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+    hit.on('pointerup', () => {
+      if (this.isAnimatingBuild) return;
+      this.soundMgr.unlock();
+      this.soundMgr.playSelect();
+      this.dailyModal = openDailyChallengeModal(this, () => {
+        this.dailyModal = null;
+      });
+    });
+    pill.add(hit);
+  }
+
+  _buildBuildings() {
+    const avail = progressStore.getAvailableVillageStars();
+
+    this.village.buildings.forEach((b) => {
+      const stage = progressStore.getBuildingStage(b.id);
+      const container = this.add.container(b.x, b.y).setDepth(5);
+
+      const selectRing = this.add.graphics();
+      selectRing.lineStyle(4, 0xffe46b, 0.95);
+      selectRing.strokeEllipse(0, 48, 152, 54);
+      selectRing.setVisible(false);
+      container.add(selectRing);
+
+      const aura = this.add
+        .image(0, 12, ASSET_KEYS.glow)
+        .setDisplaySize(196, 176)
+        .setTint(0xffe77a)
+        .setAlpha(0)
+        .setBlendMode('ADD');
+      container.add(aura);
+
+      const sprite = this.add.image(0, 0, `village_${b.id}_${stage}`);
+      container.add(sprite);
+
+      const badge = this.add.container(0, -82);
+      const badgeBg = this.add.graphics();
+      badge.add(badgeBg);
+      const badgeTxt = this.add
+        .text(0, 0, '', {
+          fontFamily: FONTS.ui,
+          fontSize: '13.5px',
+          fontStyle: '800',
+          color: '#3f2107',
+        })
+        .setOrigin(0.5);
+      badge.add(badgeTxt);
+      container.add(badge);
+
+      this.tweens.add({
+        targets: badge,
+        y: -88,
+        duration: 1100,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
+      });
+
+      const hit = this.add
+        .ellipse(0, 6, 168, 146, 0x000000, 0.001)
+        .setInteractive({ useHandCursor: true });
+      hit.on('pointerdown', () => {
+        if (this.isAnimatingBuild) return;
+        this.tweens.add({ targets: sprite, scale: 0.94, duration: 70, yoyo: true });
+      });
+      hit.on('pointerup', () => {
+        if (this.isAnimatingBuild) return;
+        this.soundMgr.unlock();
+        this.soundMgr.playSelect();
+        this._selectBuilding(b.id, true);
+      });
+      container.add(hit);
+
+      this.buildingNodes.set(b.id, {
+        building: b,
+        container,
+        sprite,
+        selectRing,
+        aura,
+        badge,
+        badgeBg,
+        badgeTxt,
+      });
+
+      this._refreshBuildingNode(b.id, avail);
+    });
+  }
+
+  _buildPlazaDailyGift() {
+    if (this.giftNode) {
+      this.giftNode.destroy(true);
+      this.giftNode = null;
+    }
+
+    const state = progressStore.getVillageState();
+    const isComplete = isVillageComplete(this.village.id, state.buildings);
+    const giftReady = progressStore.canClaimVillageDailyGift(this.village.id);
+    if (!isComplete || !giftReady) return;
+
+    const c = this.add.container(364, 514).setDepth(12);
+    const glow = this.add
+      .image(0, 0, ASSET_KEYS.glow)
+      .setDisplaySize(164, 164)
+      .setTint(0xffe066)
+      .setAlpha(0.55)
+      .setBlendMode('ADD');
+    c.add(glow);
+
+    this.tweens.add({
+      targets: glow,
+      alpha: { from: 0.35, to: 0.72 },
+      scale: { from: 0.95, to: 1.15 },
+      duration: 850,
+      yoyo: true,
+      repeat: -1,
+    });
+
+    const chest = this.add.image(0, 0, 'icon_gift_chest').setDisplaySize(78, 82);
+    c.add(chest);
+
+    this.tweens.add({
+      targets: chest,
+      y: -8,
+      duration: 720,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+
+    const tagBg = this.add.graphics();
+    tagBg.fillStyle(0xffdf66, 1);
+    tagBg.fillRoundedRect(-56, 36, 112, 26, 12);
+    tagBg.lineStyle(2.5, 0x6b3204, 1);
+    tagBg.strokeRoundedRect(-56, 36, 112, 26, 12);
+    c.add(tagBg);
+
+    c.add(
+      this.add
+        .text(0, 49, 'Free Gift!', {
+          fontFamily: FONTS.ui,
+          fontSize: '13.5px',
+          fontStyle: '800',
+          color: '#4a2204',
+        })
+        .setOrigin(0.5)
+    );
+
+    const hit = this.add.circle(0, 4, 54, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+    hit.on('pointerup', () => {
+      if (this.isAnimatingBuild) return;
+      this.soundMgr.unlock();
+      this._claimDailyGift();
+    });
+    c.add(hit);
+
+    this.giftNode = c;
+  }
+
+  _claimDailyGift() {
+    const res = progressStore.claimVillageDailyGift(this.village.id);
+    if (!res.ok) {
+      this.soundMgr.playInvalid();
+      return;
+    }
+
+    this.soundMgr.playWin();
+    if (this.starText) {
+      this.starText.setText(String(res.availableStars));
+    }
+
+    const originX = this.giftNode ? this.giftNode.x : 364;
+    const originY = this.giftNode ? this.giftNode.y : 514;
+
+    for (let k = 0; k < 14; k += 1) {
+      const ang = (Math.PI * 2 * k) / 14;
+      const dist = Phaser.Math.Between(60, 130);
+      const sp = this.add
+        .image(originX, originY, ASSET_KEYS.sparkle)
+        .setDisplaySize(32, 32)
+        .setTint(k % 2 === 0 ? 0xffe46b : 0x5effa0)
+        .setBlendMode('ADD')
+        .setDepth(35);
+      this.tweens.add({
+        targets: sp,
+        x: originX + Math.cos(ang) * dist,
+        y: originY + Math.sin(ang) * dist,
+        scale: 0.1,
+        alpha: 0,
+        duration: 600,
+        ease: 'Cubic.easeOut',
+        onComplete: () => sp.destroy(),
+      });
+    }
+
+    const toast = this.add
+      .text(originX, originY - 36, `Daily Gift! ${res.label}`, {
+        fontFamily: FONTS.ui,
+        fontSize: '23px',
+        fontStyle: '800',
+        color: '#fffef0',
+        stroke: '#1b5e2e',
+        strokeThickness: 6,
+      })
+      .setOrigin(0.5)
+      .setDepth(36);
+    this.tweens.add({
+      targets: toast,
+      y: originY - 110,
+      alpha: 0,
+      duration: 1850,
+      ease: 'Cubic.easeOut',
+      onComplete: () => toast.destroy(),
+    });
+
+    if (this.giftNode) {
+      this.giftNode.destroy(true);
+      this.giftNode = null;
+    }
+
+    this._luluSay(res.luluLine || 'Enjoy your daily free gift!', 'excited', true);
+    this._rebuildRestorationDrawer();
+  }
+
+  _refreshBuildingNode(buildingId, availableStars = progressStore.getAvailableVillageStars()) {
+    const node = this.buildingNodes.get(buildingId);
+    if (!node) return;
+    const b = node.building;
+    const stage = progressStore.getBuildingStage(b.id);
+    const isMaxed = stage >= b.costs.length;
+    const nextCost = isMaxed ? 0 : b.costs[stage];
+    const canAfford = !isMaxed && availableStars >= nextCost;
+
+    node.sprite.setTexture(`village_${b.id}_${stage}`);
+    node.selectRing.setVisible(this.selectedBuildingId === b.id);
+
+    this.tweens.killTweensOf(node.aura);
+    if (canAfford) {
+      node.aura.setAlpha(0.32);
+      this.tweens.add({
+        targets: node.aura,
+        alpha: { from: 0.22, to: 0.56 },
+        scale: { from: 0.95, to: 1.08 },
+        duration: 900,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
+      });
+    } else {
+      node.aura.setAlpha(0);
+    }
+
+    node.badgeBg.clear();
+    if (canAfford) {
+      node.badge.setVisible(true);
+      node.badgeBg.fillStyle(0xffdf6b, 1);
+      node.badgeBg.fillRoundedRect(-36, -14, 72, 28, 12);
+      node.badgeBg.lineStyle(2.5, 0x703e09, 1);
+      node.badgeBg.strokeRoundedRect(-36, -14, 72, 28, 12);
+      node.badgeTxt.setText(`★ ${nextCost}`).setColor('#4a2608');
+    } else if (isMaxed) {
+      node.badge.setVisible(true);
+      node.badgeBg.fillStyle(0x28a454, 1);
+      node.badgeBg.fillRoundedRect(-20, -13, 40, 26, 12);
+      node.badgeBg.lineStyle(2, 0xeaffea, 0.9);
+      node.badgeBg.strokeRoundedRect(-20, -13, 40, 26, 12);
+      node.badgeTxt.setText('✓').setColor('#ffffff');
+    } else {
+      node.badge.setVisible(false);
+    }
+  }
+
+  _buildLuluGuide() {
+    const luluY = 788;
+    const container = this.add.container(0, 0).setDepth(15);
+
+    const bx = 204;
+    const by = luluY - 64;
+    const bw = 492;
+    const bh = 136;
+
+    const bubble = this.add.graphics();
+    bubble.fillStyle(0x3b1f0b, 0.45);
+    bubble.fillRoundedRect(bx, by + 8, bw, bh, 22);
+    bubble.fillStyle(0x522a0d, 1);
+    bubble.fillRoundedRect(bx, by, bw, bh, 22);
+    bubble.fillStyle(0xfdf5e6, 1);
+    bubble.fillRoundedRect(bx + 5, by + 5, bw - 10, bh - 10, 18);
+    bubble.lineStyle(2, 0xd8b884, 0.9);
+    bubble.strokeRoundedRect(bx + 9, by + 9, bw - 18, bh - 18, 15);
+    bubble.fillStyle(0xfdf5e6, 1);
+    bubble.fillTriangle(bx + 6, by + 56, bx - 16, by + 70, bx + 6, by + 84);
+    container.add(bubble);
+
+    this.luluSpeakerTag = this.add
+      .text(bx + 22, by + 24, `Lulu · ${this.village.name}`, {
+        fontFamily: FONTS.ui,
+        fontSize: '14px',
+        fontStyle: '800',
+        color: '#207a42',
+      })
+      .setOrigin(0, 0.5);
+    container.add(this.luluSpeakerTag);
+
+    this.luluSpeechText = this.add
+      .text(bx + 22, by + 74, '', {
+        fontFamily: FONTS.ui,
+        fontSize: '17.5px',
+        fontStyle: '700',
+        color: '#3f220a',
+        wordWrap: { width: bw - 42 },
+        lineSpacing: 4,
+      })
+      .setOrigin(0, 0.5);
+    container.add(this.luluSpeechText);
+
+    this.luluSprite = this.add
+      .image(102, luluY, 'lulu_happy')
+      .setDisplaySize(166, 182)
+      .setInteractive({ useHandCursor: true });
+    container.add(this.luluSprite);
+
+    this.tweens.add({
+      targets: this.luluSprite,
+      y: luluY - 6,
+      duration: 1450,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+
+    this.luluSprite.on('pointerup', () => {
+      if (this.isAnimatingBuild) return;
+      this.soundMgr.unlock();
+      this.soundMgr.playSelect();
+      const line = LULU_LINES.tapChatter[this.chatterIndex % LULU_LINES.tapChatter.length];
+      this.chatterIndex += 1;
+      this._luluSay(line, 'curious', true);
+    });
+  }
+
+  _luluSay(text, expression = 'happy', hop = false) {
+    if (this.luluSprite) {
+      this.luluSprite.setTexture(`lulu_${expression}`);
+      if (hop) {
+        this.tweens.add({
+          targets: this.luluSprite,
+          scaleX: (166 / 200) * 1.09,
+          scaleY: (182 / 220) * 1.09,
+          duration: 120,
+          yoyo: true,
+          ease: 'Back.easeOut',
+        });
+      }
+    }
+    if (this.luluSpeechText) {
+      this.luluSpeechText.setText(text).setAlpha(0);
+      this.tweens.add({
+        targets: this.luluSpeechText,
+        alpha: 1,
+        duration: 180,
+      });
+    }
+  }
+
+  _setInitialLuluGreeting() {
+    const state = progressStore.getVillageState();
+    const available = state.availableStars;
+    const totalSteps = getVillageTotalSteps(this.village.id);
+    const doneSteps = getVillageCompletedSteps(this.village.id, state.buildings);
+    const dailyStatus = progressStore.getDailyStatus();
+
+    if (!state.greetedIntro && this.village.id === 'forest') {
+      progressStore.markVillageIntroSeen();
+      this._luluSay(this.village.introLine, 'excited', true);
+      return;
+    }
+
+    if (doneSteps >= totalSteps) {
+      if (progressStore.canClaimVillageDailyGift(this.village.id)) {
+        this._luluSay(LULU_LINES.giftReady, 'excited', true);
+      } else {
+        this._luluSay(LULU_LINES.villageComplete, 'excited', true);
+      }
+      return;
+    }
+
+    if (doneSteps === 0 && this.village.id !== 'forest') {
+      this._luluSay(this.village.introLine, 'excited', true);
+      return;
+    }
+
+    if (getNextAffordableBuildingInVillage(this.village.id, state.buildings, available)) {
+      const pick = LULU_LINES.readyToBuild[Math.floor(Math.random() * LULU_LINES.readyToBuild.length)];
+      this._luluSay(pick, 'excited', true);
+    } else if (!dailyStatus.completedToday) {
+      this._luluSay(LULU_LINES.dailyWaiting, 'curious', false);
+    } else {
+      const pick = LULU_LINES.needMoreStars[Math.floor(Math.random() * LULU_LINES.needMoreStars.length)];
+      this._luluSay(pick, 'happy', false);
+    }
+  }
+
+  _selectBuilding(buildingId, speakPreview = false) {
+    this.selectedBuildingId = buildingId;
+    this.village.buildings.forEach((b) => this._refreshBuildingNode(b.id));
+    this._rebuildRestorationDrawer();
+
+    if (speakPreview) {
+      const b = getBuildingById(buildingId, this.village.id);
+      const stage = progressStore.getBuildingStage(b.id);
+      if (stage >= b.costs.length) {
+        this._luluSay(`${b.name} is completely restored! Doesn't it look radiant?`, 'excited', true);
+      } else {
+        this._luluSay(b.steps[stage].preview, 'curious', false);
+      }
+    }
+  }
+
+  _buildRestorationDrawer() {
+    this.drawerContainer = this.add.container(GAME_WIDTH / 2, 1084).setDepth(16);
+    this._rebuildRestorationDrawer();
+  }
+
+  _rebuildRestorationDrawer() {
+    if (!this.drawerContainer) return;
+    this.drawerContainer.removeAll(true);
+
+    const b = getBuildingById(this.selectedBuildingId, this.village.id);
+    const stage = progressStore.getBuildingStage(b.id);
+    const maxStage = b.costs.length;
+    const isMaxed = stage >= maxStage;
+    const available = progressStore.getAvailableVillageStars();
+    const cost = isMaxed ? 0 : b.costs[stage];
+    const canAfford = !isMaxed && available >= cost;
+    const villageComplete = isVillageComplete(this.village.id, progressStore.getVillageState().buildings);
+    const giftReady = villageComplete && progressStore.canClaimVillageDailyGift(this.village.id);
+
+    const dw = 668;
+    const dh = 328;
+
+    const card = this.add.graphics();
+    card.fillStyle(0x281406, 0.52);
+    card.fillRoundedRect(-dw / 2 + 4, -dh / 2 + 10, dw, dh, 28);
+    card.fillStyle(0x4f290e, 1);
+    card.fillRoundedRect(-dw / 2, -dh / 2, dw, dh, 26);
+    card.fillGradientStyle(0xa86c36, 0xa86c36, 0x7c481f, 0x7c481f, 1);
+    card.fillRoundedRect(-dw / 2 + 5, -dh / 2 + 5, dw - 10, dh - 10, 22);
+    card.fillStyle(0xfbf2df, 1);
+    card.fillRoundedRect(-dw / 2 + 14, -dh / 2 + 14, dw - 28, dh - 28, 16);
+    this.drawerContainer.add(card);
+
+    this.drawerContainer.add(
+      this.add
+        .text(-dw / 2 + 34, -dh / 2 + 46, b.name, {
+          fontFamily: FONTS.display,
+          fontSize: '30px',
+          fontStyle: '700',
+          color: '#4a260a',
+        })
+        .setOrigin(0, 0.5)
+    );
+
+    this.drawerContainer.add(
+      this.add
+        .text(dw / 2 - 34, -dh / 2 + 46, isMaxed ? 'Complete ✓' : `Step ${stage + 1} of ${maxStage}`, {
+          fontFamily: FONTS.ui,
+          fontSize: '16px',
+          fontStyle: '800',
+          color: isMaxed ? '#1e823f' : '#8a592d',
+        })
+        .setOrigin(1, 0.5)
+    );
+
+    const pipW = 186;
+    const pipH = 14;
+    for (let i = 0; i < maxStage; i += 1) {
+      const px = (i - 1) * (pipW + 12);
+      const py = -dh / 2 + 80;
+      const done = i < stage;
+      const current = i === stage;
+      const pG = this.add.graphics();
+      pG.fillStyle(done ? 0x26b557 : current ? 0xf6c343 : 0xdec8a4, 1);
+      pG.fillRoundedRect(px - pipW / 2, py - pipH / 2, pipW, pipH, 7);
+      pG.lineStyle(2, done ? 0x136b30 : 0x9c754b, 0.7);
+      pG.strokeRoundedRect(px - pipW / 2, py - pipH / 2, pipW, pipH, 7);
+      this.drawerContainer.add(pG);
+    }
+
+    const stepObj = isMaxed ? b.steps[maxStage - 1] : b.steps[stage];
+    this.drawerContainer.add(
+      this.add
+        .text(0, -14, isMaxed ? `${b.subtitle} — Fully Restored!` : stepObj.title, {
+          fontFamily: FONTS.ui,
+          fontSize: '21px',
+          fontStyle: '800',
+          color: '#3c2008',
+        })
+        .setOrigin(0.5)
+    );
+
+    const giftNameMap = {
+      hammer: 'Hammer',
+      shuffle: 'Shuffle',
+      freeSwap: 'Free Swap',
+    };
+    let subCopy;
+    if (giftReady) {
+      subCopy = `${this.village.name} Daily Free Gift Ready: ${this.village.dailyGift.label}`;
+    } else if (villageComplete) {
+      subCopy = 'Kingdom complete! Today’s free gift claimed — check back tomorrow or explore the World Map!';
+    } else if (isMaxed) {
+      subCopy = 'Select another landmark above to continue restoring this village!';
+    } else if (stage === maxStage - 1) {
+      subCopy = `${stepObj.preview} (Step Bonus: +1 ${giftNameMap[b.completionGift] || 'Booster'})`;
+    } else {
+      subCopy = stepObj.preview;
+    }
+
+    this.drawerContainer.add(
+      this.add
+        .text(0, 22, subCopy, {
+          fontFamily: FONTS.ui,
+          fontSize: '15.5px',
+          fontStyle: '700',
+          color: giftReady ? '#b35400' : '#6e4926',
+          align: 'center',
+          wordWrap: { width: dw - 72 },
+        })
+        .setOrigin(0.5)
+    );
+
+    const btnY = dh / 2 - 58;
+    if (giftReady) {
+      this.drawerContainer.add(
+        this._makeDrawerButton(-145, btnY, 294, 68, `Claim Gift · ${this.village.dailyGift.label}`, 'green', () => {
+          this._claimDailyGift();
+        })
+      );
+      this.drawerContainer.add(
+        this._makeDrawerButton(160, btnY, 260, 68, 'World Map', 'blue', () => {
+          this.scene.start('VillageWorldScene');
+        })
+      );
+    } else if (villageComplete) {
+      this.drawerContainer.add(
+        this._makeDrawerButton(-145, btnY, 276, 66, 'World Map', 'blue', () => {
+          this.scene.start('VillageWorldScene');
+        })
+      );
+      this.drawerContainer.add(
+        this._makeDrawerButton(155, btnY, 276, 66, 'Play Levels', 'amber', () => {
+          this.scene.start('MapScene');
+        })
+      );
+    } else if (isMaxed) {
+      this.drawerContainer.add(
+        this._makeDrawerButton(-145, btnY, 276, 66, 'Play Levels', 'amber', () => {
+          this.scene.start('MapScene');
+        })
+      );
+      this.drawerContainer.add(
+        this._makeDrawerButton(155, btnY, 276, 66, 'Daily Challenge', 'green', () => {
+          this.dailyModal = openDailyChallengeModal(this, () => {
+            this.dailyModal = null;
+          });
+        })
+      );
+    } else if (canAfford) {
+      this.drawerContainer.add(
+        this._makeDrawerButton(0, btnY, 390, 72, `Restore Now  ·  ★ ${cost}`, 'green', () => {
+          this._performBuild(b.id, cost);
+        })
+      );
+    } else {
+      const needed = Math.max(1, cost - available);
+      this.drawerContainer.add(
+        this._makeDrawerButton(-142, btnY, 294, 66, `Need ${needed} ★ · Play`, 'amber', () => {
+          this.scene.start('MapScene');
+        })
+      );
+      this.drawerContainer.add(
+        this._makeDrawerButton(160, btnY, 260, 66, 'Daily Bonus ★', 'blue', () => {
+          this.dailyModal = openDailyChallengeModal(this, () => {
+            this.dailyModal = null;
+          });
+        })
+      );
+    }
+  }
+
+  _makeDrawerButton(x, y, w, h, label, style, onClick) {
+    const btn = this.add.container(x, y);
+    const palette =
+      style === 'green'
+        ? { top: 0x2cd96b, bot: 0x11853f, rim: 0x0a4a22 }
+        : style === 'blue'
+          ? { top: 0x3b96f0, bot: 0x1a5ea8, rim: 0x0d3666 }
+          : { top: 0xf4a825, bot: 0xc26e00, rim: 0x6f3c00 };
+
+    const g = this.add.graphics();
+    g.fillStyle(palette.rim, 1);
+    g.fillRoundedRect(-w / 2, -h / 2 + 5, w, h, 18);
+    g.fillGradientStyle(palette.top, palette.top, palette.bot, palette.bot, 1);
+    g.fillRoundedRect(-w / 2, -h / 2, w, h, 18);
+    g.fillStyle(0xffffff, 0.28);
+    g.fillRoundedRect(-w / 2 + 12, -h / 2 + 5, w - 24, 18, 9);
+    g.lineStyle(2.5, 0xfff5d1, 0.72);
+    g.strokeRoundedRect(-w / 2 + 2, -h / 2 + 2, w - 4, h - 4, 16);
+    btn.add(g);
+
+    const fontSize = label.length > 22 ? '17px' : '21px';
+    btn.add(
+      this.add
+        .text(0, -1, label, {
+          fontFamily: FONTS.ui,
+          fontSize,
+          fontStyle: '800',
+          color: '#ffffff',
+          stroke: palette.rim,
+          strokeThickness: 4,
+        })
+        .setOrigin(0.5)
+    );
+
+    const hit = this.add.rectangle(0, 0, w, h, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+    hit.on('pointerdown', () => this.tweens.add({ targets: btn, scale: 0.94, duration: 65 }));
+    hit.on('pointerout', () => this.tweens.add({ targets: btn, scale: 1, duration: 80 }));
+    hit.on('pointerup', () => {
+      if (this.isAnimatingBuild) return;
+      this.soundMgr.unlock();
+      this.soundMgr.playSelect();
+      onClick();
+    });
+    btn.add(hit);
+    return btn;
+  }
+
+  _performBuild(buildingId, cost) {
+    if (this.isAnimatingBuild) return;
+    const b = getBuildingById(buildingId, this.village.id);
+    const result = progressStore.upgradeBuilding(
+      b.id,
+      cost,
+      b.costs.length,
+      b.completionGift,
+      this.village.id
+    );
+    if (!result.ok) {
+      this.soundMgr.playInvalid();
+      return;
+    }
+
+    this.isAnimatingBuild = true;
+    const node = this.buildingNodes.get(buildingId);
+    const startX = GAME_WIDTH - 134;
+    const startY = 56;
+
+    this.soundMgr.playBombCreate();
+    const starCount = Math.min(cost, 6);
+    for (let i = 0; i < starCount; i += 1) {
+      const starFly = this.add
+        .image(startX, startY, ASSET_KEYS.star)
+        .setDisplaySize(34, 34)
+        .setDepth(35);
+      this.tweens.add({
+        targets: starFly,
+        x: b.x + Phaser.Math.Between(-24, 24),
+        y: b.y + Phaser.Math.Between(-18, 18),
+        scale: { from: 0.35, to: 0.5 },
+        angle: 360,
+        duration: 420,
+        delay: i * 55,
+        ease: 'Cubic.easeInOut',
+        onComplete: () => {
+          this.soundMgr.playBonusTick(i);
+          starFly.destroy();
+        },
+      });
+    }
+
+    this.time.delayedCall(420 + starCount * 45, () => {
+      if (!this.sys || !this.sys.isActive()) return;
+
+      this.starText.setText(String(result.availableStars));
+      const doneSteps = getVillageCompletedSteps(this.village.id, progressStore.getVillageState().buildings);
+      const totalSteps = getVillageTotalSteps(this.village.id);
+      this.progressText.setText(`${doneSteps} / ${totalSteps} Restored`);
+
+      if (node) {
+        this.tweens.add({
+          targets: node.sprite,
+          scaleX: 1.18,
+          scaleY: 0.84,
+          duration: 110,
+          ease: 'Quad.easeIn',
+          onComplete: () => {
+            node.sprite.setTexture(`village_${b.id}_${result.stage}`);
+            this.tweens.add({
+              targets: node.sprite,
+              scaleX: 1,
+              scaleY: 1,
+              duration: 380,
+              ease: 'Back.easeOut',
+            });
+          },
+        });
+      }
+
+      const ring = this.add
+        .image(b.x, b.y, ASSET_KEYS.ring)
+        .setDisplaySize(70, 70)
+        .setTint(0xffe164)
+        .setBlendMode('ADD')
+        .setDepth(30);
+      this.tweens.add({
+        targets: ring,
+        scale: 2.6,
+        alpha: 0,
+        duration: 480,
+        ease: 'Cubic.easeOut',
+        onComplete: () => ring.destroy(),
+      });
+
+      for (let k = 0; k < 10; k += 1) {
+        const ang = (Math.PI * 2 * k) / 10;
+        const dist = Phaser.Math.Between(55, 118);
+        const sp = this.add
+          .image(b.x, b.y, ASSET_KEYS.sparkle)
+          .setDisplaySize(32, 32)
+          .setTint(k % 2 === 0 ? 0xffe46b : 0x62ff9e)
+          .setBlendMode('ADD')
+          .setDepth(31);
+        this.tweens.add({
+          targets: sp,
+          x: b.x + Math.cos(ang) * dist,
+          y: b.y + Math.sin(ang) * dist,
+          scale: 0.1,
+          alpha: 0,
+          duration: 520,
+          ease: 'Cubic.easeOut',
+          onComplete: () => sp.destroy(),
+        });
+      }
+
+      this.cameras.main.shake(150, 0.004);
+      if (result.stage >= b.costs.length) {
+        this.soundMgr.playWin();
+      } else {
+        this.soundMgr.playMatch(4, 5);
+      }
+
+      const stepReaction = b.steps[result.stage - 1]?.luluReaction || 'Splendid restoration!';
+      this._luluSay(stepReaction, 'excited', true);
+
+      if (result.giftBooster && !result.villageCompletedNow) {
+        const giftNames = { hammer: 'Hammer', shuffle: 'Shuffle', freeSwap: 'Free Swap' };
+        const toast = this.add
+          .text(GAME_WIDTH / 2, b.y - 108, `${b.name} Complete! +1 ${giftNames[result.giftBooster] || 'Booster'}`, {
+            fontFamily: FONTS.ui,
+            fontSize: '21px',
+            fontStyle: '800',
+            color: '#fffdf2',
+            stroke: '#165e2d',
+            strokeThickness: 6,
+          })
+          .setOrigin(0.5)
+          .setDepth(36);
+        this.tweens.add({
+          targets: toast,
+          y: b.y - 156,
+          alpha: 0,
+          duration: 1800,
+          ease: 'Cubic.easeOut',
+          onComplete: () => toast.destroy(),
+        });
+      }
+
+      this.village.buildings.forEach((vb) => this._refreshBuildingNode(vb.id, result.availableStars));
+      this._buildPlazaDailyGift();
+      this._rebuildRestorationDrawer();
+      this.isAnimatingBuild = false;
+
+      if (result.villageCompletedNow) {
+        this.time.delayedCall(450, () => {
+          if (this.sys && this.sys.isActive()) {
+            this._triggerVillageCelebration();
+          }
+        });
+      }
+    });
+  }
+
+  /* =========================================================
+   * GRAND VILLAGE COMPLETION CELEBRATION (FIREWORKS + STORY + CROWN + BOOSTERS)
+   * ======================================================= */
+
+  _launchFireworkBurst(fx, fy, tintColor) {
+    // Rocket trail rising to (fx, fy)
+    const rocket = this.add
+      .image(fx, 680, ASSET_KEYS.sparkle)
+      .setDisplaySize(22, 22)
+      .setTint(tintColor)
+      .setBlendMode('ADD')
+      .setDepth(75);
+    this.tweens.add({
+      targets: rocket,
+      y: fy,
+      duration: 340,
+      ease: 'Quad.easeOut',
+      onComplete: () => {
+        rocket.destroy();
+        this.soundMgr.playColorPop(Phaser.Math.Between(2, 9));
+        const ring = this.add
+          .image(fx, fy, ASSET_KEYS.ring)
+          .setDisplaySize(54, 54)
+          .setTint(tintColor)
+          .setBlendMode('ADD')
+          .setDepth(75);
+        this.tweens.add({
+          targets: ring,
+          scale: 2.8,
+          alpha: 0,
+          duration: 540,
+          ease: 'Cubic.easeOut',
+          onComplete: () => ring.destroy(),
+        });
+
+        const count = 14;
+        for (let i = 0; i < count; i += 1) {
+          const ang = (Math.PI * 2 * i) / count;
+          const dist = Phaser.Math.Between(64, 140);
+          const sp = this.add
+            .image(fx, fy, i % 2 === 0 ? ASSET_KEYS.star : ASSET_KEYS.sparkle)
+            .setDisplaySize(24, 24)
+            .setTint(i % 2 === 0 ? tintColor : 0xfff59e)
+            .setBlendMode('ADD')
+            .setDepth(76);
+          this.tweens.add({
+            targets: sp,
+            x: fx + Math.cos(ang) * dist,
+            y: fy + Math.sin(ang) * dist + 28,
+            scale: 0.12,
+            alpha: 0,
+            duration: 780,
+            ease: 'Cubic.easeOut',
+            onComplete: () => sp.destroy(),
+          });
+        }
+      },
+    });
+  }
+
+  _triggerVillageCelebration() {
+    if (this.celebrationModal) return;
+    const rewardRes = progressStore.claimVillageCompletionReward(this.village.id);
+    if (!rewardRes.ok) return;
+
+    this.soundMgr.playVaultWipe();
+    this.time.delayedCall(260, () => this.soundMgr.playWin());
+
+    // Multi-wave fireworks across sky
+    const fireworkSpecs = [
+      { delay: 0, x: 165, y: 210, col: 0xff5ca8 },
+      { delay: 180, x: 545, y: 190, col: 0x4beeff },
+      { delay: 360, x: 360, y: 150, col: 0xffe45e },
+      { delay: 640, x: 215, y: 260, col: 0x5eff9a },
+      { delay: 840, x: 510, y: 250, col: 0xc278ff },
+      { delay: 1120, x: 360, y: 205, col: 0xffa43d },
+    ];
+    fireworkSpecs.forEach((fw) => {
+      this.time.delayedCall(fw.delay, () => {
+        if (this.sys && this.sys.isActive()) {
+          this._launchFireworkBurst(fw.x, fw.y, fw.col);
+        }
+      });
+    });
+
+    // Build Celebration Modal Card
+    const container = this.add.container(0, 0).setDepth(70);
+    this.celebrationModal = container;
+
+    const scrim = this.add
+      .graphics()
+      .fillStyle(0x0b1610, 0.72)
+      .fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT)
+      .setInteractive(new Phaser.Geom.Rectangle(0, 0, GAME_WIDTH, GAME_HEIGHT), Phaser.Geom.Rectangle.Contains);
+    container.add(scrim);
+
+    const cw = 612;
+    const ch = 674;
+    const card = this.add.container(GAME_WIDTH / 2, GAME_HEIGHT / 2 + 24);
+    container.add(card);
+
+    // Carved oak + golden rim celebration plaque
+    const frame = this.add.graphics();
+    frame.fillStyle(0x0d0703, 0.62);
+    frame.fillRoundedRect(-cw / 2 + 6, -ch / 2 + 14, cw, ch, 34);
+    frame.fillStyle(0x4a260c, 1);
+    frame.fillRoundedRect(-cw / 2 - 4, -ch / 2 - 4, cw + 8, ch + 8, 34);
+    frame.fillStyle(0x9a6131, 1);
+    frame.fillRoundedRect(-cw / 2, -ch / 2, cw, ch, 30);
+    frame.lineStyle(4, 0xffe47a, 0.92);
+    frame.strokeRoundedRect(-cw / 2 + 4, -ch / 2 + 4, cw - 8, ch - 8, 27);
+    card.add(frame);
+
+    const pad = 18;
+    const plate = this.add.graphics();
+    plate.fillStyle(0xfbf3e3, 1);
+    plate.fillRoundedRect(-cw / 2 + pad, -ch / 2 + pad, cw - pad * 2, ch - pad * 2, 20);
+    card.add(plate);
+
+    // Radiant Crown Crest at top
+    const crownGlow = this.add
+      .image(0, -ch / 2 + 64, ASSET_KEYS.glow)
+      .setDisplaySize(172, 172)
+      .setTint(this.village.crownColor || 0xffe46b)
+      .setAlpha(0.55)
+      .setBlendMode('ADD');
+    card.add(crownGlow);
+
+    const crownImg = this.add
+      .image(0, -ch / 2 + 60, `village_crown_${this.village.id}`)
+      .setDisplaySize(96, 96);
+    card.add(crownImg);
+    this.tweens.add({
+      targets: crownImg,
+      y: '-=8',
+      duration: 1050,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+
+    card.add(
+      this.add
+        .text(0, -ch / 2 + 128, `${this.village.name} Complete!`, {
+          fontFamily: FONTS.display,
+          fontSize: '34px',
+          fontStyle: '700',
+          color: '#4a260a',
+        })
+        .setOrigin(0.5)
+    );
+
+    // Lulu + Story Line box
+    const storyY = -88;
+    const storyBg = this.add.graphics();
+    storyBg.fillStyle(0xf2e3c6, 1);
+    storyBg.fillRoundedRect(-cw / 2 + 42, storyY - 68, cw - 84, 136, 18);
+    storyBg.lineStyle(2, 0xd4b686, 0.9);
+    storyBg.strokeRoundedRect(-cw / 2 + 42, storyY - 68, cw - 84, 136, 18);
+    card.add(storyBg);
+
+    card.add(this.add.image(-cw / 2 + 102, storyY, 'lulu_excited').setDisplaySize(102, 112));
+    card.add(
+      this.add
+        .text(-cw / 2 + 160, storyY, this.village.completionStory, {
+          fontFamily: FONTS.ui,
+          fontSize: '16.5px',
+          fontStyle: '700',
+          color: '#3f220a',
+          wordWrap: { width: cw - 222 },
+          lineSpacing: 4,
+        })
+        .setOrigin(0, 0.5)
+    );
+
+    // Big Reward Box (Crown + Boosters)
+    const rwY = 76;
+    const rwBg = this.add.graphics();
+    rwBg.fillStyle(0xfff9ee, 1);
+    rwBg.fillRoundedRect(-cw / 2 + 42, rwY - 72, cw - 84, 144, 18);
+    rwBg.lineStyle(2.5, 0xe8b948, 0.95);
+    rwBg.strokeRoundedRect(-cw / 2 + 42, rwY - 72, cw - 84, 144, 18);
+    card.add(rwBg);
+
+    card.add(
+      this.add
+        .text(0, rwY - 46, 'ROYAL COMPLETION REWARD', {
+          fontFamily: FONTS.ui,
+          fontSize: '14px',
+          fontStyle: '800',
+          color: '#9e5d10',
+        })
+        .setOrigin(0.5)
+    );
+
+    card.add(
+      this.add
+        .text(0, rwY - 14, `Crown Unlocked: ${rewardRes.crownName}`, {
+          fontFamily: FONTS.ui,
+          fontSize: '20px',
+          fontStyle: '800',
+          color: '#3c2008',
+        })
+        .setOrigin(0.5)
+    );
+
+    // Tally booster rewards cleanly
+    const counts = { hammer: 0, shuffle: 0, freeSwap: 0 };
+    rewardRes.boostersEarned.forEach((k) => {
+      counts[k] = (counts[k] || 0) + 1;
+    });
+    const parts = [];
+    if (counts.hammer) parts.push(`+${counts.hammer} Hammer`);
+    if (counts.shuffle) parts.push(`+${counts.shuffle} Shuffle`);
+    if (counts.freeSwap) parts.push(`+${counts.freeSwap} Free Swap`);
+
+    card.add(
+      this.add
+        .text(0, rwY + 26, parts.join('   ·   '), {
+          fontFamily: FONTS.ui,
+          fontSize: '19px',
+          fontStyle: '800',
+          color: '#1b7a3d',
+        })
+        .setOrigin(0.5)
+    );
+
+    // Next Unlock Note or Grand Finale Note
+    const nextV = rewardRes.nextVillage;
+    const footerNote = nextV
+      ? `Next Kingdom Unlocked: ${nextV.name}!`
+      : 'All 4 Kingdoms Restored! Revisit any village daily for free gifts!';
+    card.add(
+      this.add
+        .text(0, ch / 2 - 148, footerNote, {
+          fontFamily: FONTS.ui,
+          fontSize: '18px',
+          fontStyle: '800',
+          color: nextV ? '#20679e' : '#7b3fa8',
+        })
+        .setOrigin(0.5)
+    );
+
+    // Action Buttons
+    const btnY = ch / 2 - 74;
+    if (nextV) {
+      card.add(
+        this._makeCelebrationBtn(-138, btnY, 248, 70, 'World Map', 'amber', () => {
+          this.scene.start('VillageWorldScene', { newlyUnlockedId: nextV.id });
+        })
+      );
+      card.add(
+        this._makeCelebrationBtn(138, btnY, 268, 70, `Visit ${nextV.name}`, 'green', () => {
+          this.scene.start('VillageScene', {
+            villageId: nextV.id,
+            returnScene: 'VillageWorldScene',
+          });
+        })
+      );
+    } else {
+      card.add(
+        this._makeCelebrationBtn(-138, btnY, 248, 70, 'World Map', 'amber', () => {
+          this.scene.start('VillageWorldScene');
+        })
+      );
+      card.add(
+        this._makeCelebrationBtn(138, btnY, 248, 70, 'Admire Kingdom', 'green', () => {
+          container.destroy(true);
+          this.celebrationModal = null;
+          this._buildPlazaDailyGift();
+          this._rebuildRestorationDrawer();
+        })
+      );
+    }
+
+    card.setScale(0.76).setAlpha(0);
+    this.tweens.add({
+      targets: card,
+      scale: 1,
+      alpha: 1,
+      duration: 240,
+      ease: 'Back.easeOut',
+    });
+  }
+
+  _makeCelebrationBtn(x, y, w, h, label, style, onClick) {
+    const btn = this.add.container(x, y);
+    const palette =
+      style === 'green'
+        ? { top: 0x2cd96b, bot: 0x11853f, rim: 0x0a4a22 }
+        : { top: 0xf4a825, bot: 0xc26e00, rim: 0x6f3c00 };
+
+    const g = this.add.graphics();
+    g.fillStyle(palette.rim, 1);
+    g.fillRoundedRect(-w / 2, -h / 2 + 5, w, h, 18);
+    g.fillGradientStyle(palette.top, palette.top, palette.bot, palette.bot, 1);
+    g.fillRoundedRect(-w / 2, -h / 2, w, h, 18);
+    g.fillStyle(0xffffff, 0.28);
+    g.fillRoundedRect(-w / 2 + 12, -h / 2 + 5, w - 24, 18, 9);
+    g.lineStyle(2.5, 0xfff5d1, 0.78);
+    g.strokeRoundedRect(-w / 2 + 2, -h / 2 + 2, w - 4, h - 4, 16);
+    btn.add(g);
+
+    const fontSize = label.length > 16 ? '18px' : '21px';
+    btn.add(
+      this.add
+        .text(0, -1, label, {
+          fontFamily: FONTS.ui,
+          fontSize,
+          fontStyle: '800',
+          color: '#ffffff',
+          stroke: palette.rim,
+          strokeThickness: 4,
+        })
+        .setOrigin(0.5)
+    );
+
+    const hit = this.add.rectangle(0, 0, w, h, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+    hit.on('pointerdown', () => this.tweens.add({ targets: btn, scale: 0.94, duration: 65 }));
+    hit.on('pointerout', () => this.tweens.add({ targets: btn, scale: 1, duration: 80 }));
+    hit.on('pointerup', () => {
+      this.soundMgr.unlock();
+      this.soundMgr.playSelect();
+      onClick();
+    });
+    btn.add(hit);
+    return btn;
+  }
+}

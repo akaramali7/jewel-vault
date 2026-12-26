@@ -2,6 +2,9 @@ import Phaser from 'phaser';
 import { ASSET_KEYS, FONTS, GAME_HEIGHT, GAME_WIDTH } from '../config/gameConfig.js';
 import { CHAPTER_INFO, LEVELS, TOTAL_LEVELS } from '../config/levels.js';
 import { progressStore } from '../core/ProgressStore.js';
+import { getLocalDateKey } from '../config/dailyConfig.js';
+import { getNextAffordableBuilding } from '../config/villageConfig.js';
+import { openDailyChallengeModal } from '../ui/DailyChallengeModal.js';
 import { soundManager } from '../assets/SoundManager.js';
 import {
   generateMeadowMapChunks,
@@ -494,6 +497,90 @@ export class MapScene extends Phaser.Scene {
       this._refreshAudioIcons();
     });
     this._refreshAudioIcons();
+
+    // Quick-access Jewel Village & Daily Challenge badges cleanly tucked top-left under Back
+    const villageState = progressStore.getVillageState();
+    const availStars = progressStore.getAvailableVillageStars();
+    const canBuild =
+      Boolean(
+        getNextAffordableBuilding(
+          villageState.buildings,
+          availStars,
+          villageState.unlockedVillages
+        )
+      ) || progressStore.getAvailableVillageGiftCount() > 0;
+    const dailyStatus = progressStore.getDailyStatus(getLocalDateKey());
+
+    const makeTopBadge = (x, y, w, h, topCol, botCol, iconKey, labelStr, hasAlert, onTap) => {
+      const btn = this.add.container(x, y).setDepth(22);
+      const bg = this.add.graphics();
+      bg.fillStyle(0x2a1606, 0.52);
+      bg.fillRoundedRect(-w / 2, -h / 2 + 4, w, h, 14);
+      bg.fillStyle(0x47250b, 1);
+      bg.fillRoundedRect(-w / 2, -h / 2, w, h, 14);
+      bg.fillGradientStyle(topCol, topCol, botCol, botCol, 1);
+      bg.fillRoundedRect(-w / 2 + 2.5, -h / 2 + 2.5, w - 5, h - 5, 12);
+      bg.lineStyle(2, 0xffe4a8, 0.85);
+      bg.strokeRoundedRect(-w / 2 + 2.5, -h / 2 + 2.5, w - 5, h - 5, 12);
+      btn.add(bg);
+
+      btn.add(this.add.image(-w / 2 + 22, 0, iconKey).setDisplaySize(26, 26));
+      btn.add(
+        this.add
+          .text(12, 0, labelStr, {
+            fontFamily: FONTS.ui,
+            fontSize: '16px',
+            fontStyle: '800',
+            color: '#fff9ea',
+            stroke: '#3a1e08',
+            strokeThickness: 3,
+          })
+          .setOrigin(0.5)
+      );
+
+      if (hasAlert) {
+        const dot = this.add.circle(w / 2 - 4, -h / 2 + 4, 7, 0xffdf40).setStrokeStyle(2, 0x47250b);
+        btn.add(dot);
+        this.tweens.add({
+          targets: dot,
+          scale: { from: 0.9, to: 1.25 },
+          duration: 650,
+          yoyo: true,
+          repeat: -1,
+        });
+      }
+
+      const hit = this.add.rectangle(0, 0, w + 6, h + 6, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+      hit.on('pointerdown', () => this.tweens.add({ targets: btn, scale: 0.92, duration: 70, yoyo: true }));
+      hit.on('pointerup', onTap);
+      btn.add(hit);
+      return btn;
+    };
+
+    const villageIcon = this.textures.exists('village_fountain_3') ? 'village_fountain_3' : ASSET_KEYS.star;
+    makeTopBadge(92, 114, 128, 42, 0xc98443, 0x8f521e, villageIcon, 'Village', canBuild, () => {
+      this.soundMgr.unlock();
+      this.soundMgr.playSelect();
+      this.scene.start('VillageWorldScene', { returnScene: 'MapScene' });
+    });
+
+    const flameIcon = this.textures.exists('icon_flame') ? 'icon_flame' : ASSET_KEYS.star;
+    makeTopBadge(
+      230,
+      114,
+      130,
+      42,
+      dailyStatus.completedToday ? 0x2c8c50 : 0x2d84ad,
+      dailyStatus.completedToday ? 0x1a5c32 : 0x195270,
+      flameIcon,
+      dailyStatus.completedToday ? 'Daily ✓' : 'Daily',
+      !dailyStatus.completedToday,
+      () => {
+        this.soundMgr.unlock();
+        this.soundMgr.playSelect();
+        openDailyChallengeModal(this);
+      }
+    );
   }
 
   _buildBottomBanner() {
@@ -656,7 +743,7 @@ export class MapScene extends Phaser.Scene {
   _bindScrolling() {
     this.input.on('pointerdown', (pointer) => {
       this.soundMgr.unlock();
-      if (pointer.y < 100 || pointer.y > GAME_HEIGHT - 102) return;
+      if (pointer.y < 146 || pointer.y > GAME_HEIGHT - 102) return;
       this.isDragging = true;
       this.dragMoved = false;
       this.lastPointerY = pointer.y;

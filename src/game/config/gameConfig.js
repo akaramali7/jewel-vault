@@ -197,7 +197,7 @@ export const SCORING = {
   basePerTile3: 20,
   basePerTile4: 40,
   basePerTile5Plus: 55,
-  moveBonusPoints: 200,
+  moveBonusPoints: 300,
   comboMultiplier(comboStep) {
     return 1 + Math.max(0, comboStep - 1) * 0.5;
   },
@@ -230,9 +230,9 @@ export const SPAWN_TUNING = {
   lateScoreFactor: 1.04,
   lateCollectFactor: 1.04,
   lateScorePerMove: 215,
-  // Fair, rewarding 2- and 3-star thresholds.
-  star2Multiplier: 1.24,
-  star3Multiplier: 1.50,
+  // Balanced 2- and 3-star thresholds (~7% above previous pass, ~8-9% easier than original).
+  star2Multiplier: 1.135,
+  star3Multiplier: 1.37,
 };
 
 export const FONTS = {
@@ -248,5 +248,13 @@ const envSandbox =
 export const PI_CONFIG = {
   version: '2.0',
   sandbox: String(envSandbox ?? 'true').toLowerCase() !== 'false',
+  apiEndpoints: {
+    approve: '/api/approve',
+    complete: '/api/complete',
+    incomplete: '/api/incomplete',
+    payment: '/api/payment',
+    health: '/api/health',
+  },
 };
+
 

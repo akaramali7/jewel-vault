@@ -1,0 +1,491 @@
+import Phaser from 'phaser';
+import { ASSET_KEYS, FONTS, GAME_HEIGHT, GAME_WIDTH } from '../config/gameConfig.js';
+import {
+  getCompletedWorldSteps,
+  getNextAffordableBuildingInVillage,
+  getTotalWorldSteps,
+  getVillageCompletedSteps,
+  getVillageTotalSteps,
+  isVillageComplete,
+  LULU_LINES,
+  VILLAGES,
+} from '../config/villageConfig.js';
+import { getLocalDateKey } from '../config/dailyConfig.js';
+import { progressStore } from '../core/ProgressStore.js';
+import { soundManager } from '../assets/SoundManager.js';
+import { ensureWorldMapTextures } from '../assets/VillageArt.js';
+
+/**
+ * Village World Map Scene:
+ * Displays all 4 kingdoms along the Starlight Trail:
+ * Forest Village -> Frost Town -> Desert Oasis -> Sky Kingdom.
+ * - Locked kingdoms appear as intriguing dark silhouettes.
+ * - Active kingdoms show build readiness and step progress.
+ * - Completed kingdoms show their earned Crown and a daily free gift chest when ready.
+ */
+export class VillageWorldScene extends Phaser.Scene {
+  constructor() {
+    super('VillageWorldScene');
+    this.soundMgr = soundManager;
+    this.returnScene = 'HomeScene';
+    this.newlyUnlockedId = null;
+    this.luluSprite = null;
+    this.luluSpeechText = null;
+    this.chatterIndex = 0;
+  }
+
+  init(data) {
+    this.returnScene = data && data.returnScene ? data.returnScene : 'HomeScene';
+    this.newlyUnlockedId = data && data.newlyUnlockedId ? data.newlyUnlockedId : null;
+  }
+
+  create() {
+    ensureWorldMapTextures(this);
+
+    this._buildBackdrop();
+    this._buildTopBar();
+    this._buildRealmNodes();
+    this._buildLuluStrip();
+    this._setInitialSpeech();
+  }
+
+  _buildBackdrop() {
+    this.add.image(GAME_WIDTH / 2, GAME_HEIGHT / 2, 'village_world_bg').setDepth(0);
+
+    this.add
+      .particles(0, 0, ASSET_KEYS.mote, {
+        x: { min: 20, max: GAME_WIDTH - 20 },
+        y: { min: 140, max: 1080 },
+        speedX: { min: -10, max: 10 },
+        speedY: { min: -18, max: -6 },
+        scale: { start: 0.2, end: 0.52 },
+        alpha: { start: 0, end: 0.48 },
+        lifespan: { min: 4000, max: 6800 },
+        frequency: 420,
+        quantity: 1,
+        blendMode: 'ADD',
+      })
+      .setDepth(1.5);
+  }
+
+  _buildTopBar() {
+    // Back button
+    const backBtn = this.add.container(58, 58).setDepth(20);
+    const bBg = this.add.graphics();
+    bBg.fillStyle(0x47250b, 0.55);
+    bBg.fillRoundedRect(-30, -24, 60, 56, 16);
+    bBg.fillStyle(0x592e0f, 1);
+    bBg.fillRoundedRect(-30, -28, 60, 56, 16);
+    bBg.fillGradientStyle(0xc98443, 0xc98443, 0x995d27, 0x995d27, 1);
+    bBg.fillRoundedRect(-27, -25, 54, 50, 14);
+    bBg.fillStyle(0xffdfaa, 0.25);
+    bBg.fillRoundedRect(-22, -21, 44, 14, 8);
+    backBtn.add(bBg);
+
+    const arrow = this.add.graphics();
+    arrow.fillStyle(0xfffdf2, 1);
+    arrow.fillTriangle(-14, 0, -2, -12, -2, 12);
+    arrow.fillRoundedRect(-4, -5, 18, 10, 4);
+    backBtn.add(arrow);
+
+    const bHit = this.add.rectangle(0, 0, 68, 64, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+    bHit.on('pointerdown', () => this.tweens.add({ targets: backBtn, scale: 0.9, duration: 70, yoyo: true }));
+    bHit.on('pointerup', () => {
+      this.soundMgr.unlock();
+      this.soundMgr.playSelect();
+      this.scene.start(this.returnScene);
+    });
+    backBtn.add(bHit);
+
+    // Center Title Plaque
+    const titleSign = this.add.container(GAME_WIDTH / 2 - 14, 58).setDepth(20);
+    const sw = 324;
+    const sh = 68;
+    const sg = this.add.graphics();
+    sg.fillStyle(0x3b1e0a, 0.45);
+    sg.fillRoundedRect(-sw / 2, -sh / 2 + 6, sw, sh, 16);
+    sg.fillStyle(0x522a0d, 1);
+    sg.fillRoundedRect(-sw / 2, -sh / 2, sw, sh, 16);
+    sg.fillGradientStyle(0xc57f3d, 0xc57f3d, 0x915422, 0x915422, 1);
+    sg.fillRoundedRect(-sw / 2 + 4, -sh / 2 + 4, sw - 8, sh - 8, 13);
+    sg.fillStyle(0xffe5b8, 0.24);
+    sg.fillRoundedRect(-sw / 2 + 14, -sh / 2 + 7, sw - 28, 14, 7);
+    titleSign.add(sg);
+
+    titleSign.add(
+      this.add
+        .text(0, -10, 'VILLAGE WORLD', {
+          fontFamily: FONTS.ui,
+          fontSize: '25px',
+          fontStyle: '800',
+          color: '#fff8e7',
+          stroke: '#522a0d',
+          strokeThickness: 5,
+        })
+        .setOrigin(0.5)
+    );
+
+    const state = progressStore.getVillageState();
+    const crowns = progressStore.getVillageCrownCount();
+    const doneSteps = getCompletedWorldSteps(state.buildings);
+    const totalSteps = getTotalWorldSteps();
+
+    titleSign.add(
+      this.add
+        .text(0, 15, `Crowns ${crowns}/${VILLAGES.length}  ·  ${doneSteps}/${totalSteps} Restored`, {
+          fontFamily: FONTS.ui,
+          fontSize: '13.5px',
+          fontStyle: '800',
+          color: '#ffebb8',
+        })
+        .setOrigin(0.5)
+    );
+
+    // Available Stars Badge (Top Right)
+    const starBadge = this.add.container(GAME_WIDTH - 90, 58).setDepth(20);
+    const pg = this.add.graphics();
+    pg.fillStyle(0x286796, 0.85);
+    pg.fillRoundedRect(-58, -22, 128, 44, 22);
+    pg.lineStyle(2.5, 0xfff2cc, 0.72);
+    pg.strokeRoundedRect(-58, -22, 128, 44, 22);
+    starBadge.add(pg);
+
+    starBadge.add(this.add.image(-42, 0, ASSET_KEYS.star).setDisplaySize(40, 40));
+    starBadge.add(
+      this.add
+        .text(18, 0, String(state.availableStars), {
+          fontFamily: FONTS.ui,
+          fontSize: '23px',
+          fontStyle: '800',
+          color: '#ffffff',
+          stroke: '#1f4e73',
+          strokeThickness: 4,
+        })
+        .setOrigin(0.5)
+    );
+  }
+
+  _buildRealmNodes() {
+    const state = progressStore.getVillageState();
+    const todayKey = getLocalDateKey();
+
+    VILLAGES.forEach((v, idx) => {
+      const unlocked = progressStore.isVillageUnlocked(v.id);
+      const complete = isVillageComplete(v.id, state.buildings);
+      const hasCrown = progressStore.hasVillageCrown(v.id);
+      const doneSteps = getVillageCompletedSteps(v.id, state.buildings);
+      const totalSteps = getVillageTotalSteps(v.id);
+      const canBuild = unlocked && !complete && Boolean(getNextAffordableBuildingInVillage(v.id, state.buildings, state.availableStars));
+      const giftReady = complete && progressStore.canClaimVillageDailyGift(v.id, todayKey);
+
+      const node = this.add.container(v.mapPos.x, v.mapPos.y).setDepth(6 + idx);
+
+      if (unlocked) {
+        const aura = this.add
+          .image(0, -10, ASSET_KEYS.glow)
+          .setDisplaySize(280, 210)
+          .setTint(giftReady ? 0xffdf6b : canBuild ? 0x80ffaa : 0xfff2cc)
+          .setAlpha(canBuild || giftReady ? 0.42 : 0.22)
+          .setBlendMode('ADD');
+        node.add(aura);
+
+        if (canBuild || giftReady) {
+          this.tweens.add({
+            targets: aura,
+            alpha: { from: 0.25, to: 0.58 },
+            scale: { from: 0.96, to: 1.07 },
+            duration: 950,
+            yoyo: true,
+            repeat: -1,
+            ease: 'Sine.easeInOut',
+          });
+        }
+      }
+
+      // Artwork: vivid island medallion if unlocked, mysterious silhouette if locked
+      const texKey = unlocked ? `village_medallion_${v.id}` : `village_silhouette_${v.id}`;
+      const art = this.add.image(0, -10, texKey).setDisplaySize(232, 174);
+      node.add(art);
+
+      if (unlocked) {
+        this.tweens.add({
+          targets: art,
+          y: -15,
+          duration: 1900 + idx * 180,
+          yoyo: true,
+          repeat: -1,
+          ease: 'Sine.easeInOut',
+        });
+      }
+
+      // Newly unlocked celebration burst if arriving right after unlocking
+      if (this.newlyUnlockedId === v.id && unlocked) {
+        for (let k = 0; k < 10; k += 1) {
+          const ang = (Math.PI * 2 * k) / 10;
+          const sp = this.add
+            .image(v.mapPos.x, v.mapPos.y - 14, ASSET_KEYS.sparkle)
+            .setDisplaySize(34, 34)
+            .setTint(0xffe670)
+            .setBlendMode('ADD')
+            .setDepth(24);
+          this.tweens.add({
+            targets: sp,
+            x: v.mapPos.x + Math.cos(ang) * 115,
+            y: v.mapPos.y - 14 + Math.sin(ang) * 95,
+            alpha: 0,
+            scale: 0.2,
+            duration: 720,
+            ease: 'Cubic.easeOut',
+            onComplete: () => sp.destroy(),
+          });
+        }
+      }
+
+      // Crown floating above completed villages
+      if (complete || hasCrown) {
+        const crown = this.add.image(0, -98, `village_crown_${v.id}`).setDisplaySize(54, 54);
+        node.add(crown);
+        this.tweens.add({
+          targets: crown,
+          y: -104,
+          duration: 1200,
+          yoyo: true,
+          repeat: -1,
+          ease: 'Sine.easeInOut',
+        });
+      } else if (!unlocked) {
+        // Subtle padlock silhouette icon over locked realm
+        const lock = this.add.image(0, -18, ASSET_KEYS.padlock).setDisplaySize(44, 44).setAlpha(0.86);
+        node.add(lock);
+      }
+
+      // Nameplate Banner below medallion
+      const pw = 230;
+      const ph = 58;
+      const plaque = this.add.graphics();
+      plaque.fillStyle(0x1a0e05, 0.52);
+      plaque.fillRoundedRect(-pw / 2, 58, pw, ph, 15);
+      plaque.fillStyle(unlocked ? 0x5c300f : 0x263142, 1);
+      plaque.fillRoundedRect(-pw / 2, 54, pw, ph, 14);
+      plaque.fillStyle(unlocked ? 0xfbf1de : 0x313f54, 1);
+      plaque.fillRoundedRect(-pw / 2 + 4, 58, pw - 8, ph - 8, 11);
+      plaque.lineStyle(2, unlocked ? v.bannerColor : 0x62748f, 0.9);
+      plaque.strokeRoundedRect(-pw / 2 + 4, 58, pw - 8, ph - 8, 11);
+      node.add(plaque);
+
+      const titleLabel = unlocked ? v.name : `${v.name} · ???`;
+      node.add(
+        this.add
+          .text(0, 74, titleLabel, {
+            fontFamily: FONTS.display,
+            fontSize: '19px',
+            fontStyle: '700',
+            color: unlocked ? '#44220a' : '#dce7f7',
+          })
+          .setOrigin(0.5)
+      );
+
+      let subText = 'Complete previous village';
+      let subColor = '#9cb1cc';
+      if (unlocked) {
+        if (giftReady) {
+          subText = 'Daily Free Gift Ready!';
+          subColor = '#b85a00';
+        } else if (complete) {
+          subText = 'Complete ✓ · Visit Anytime';
+          subColor = '#1d7d3f';
+        } else if (canBuild) {
+          subText = `${doneSteps}/${totalSteps} · Ready to Build ★`;
+          subColor = '#1d7d3f';
+        } else {
+          subText = `${doneSteps}/${totalSteps} Restored`;
+          subColor = '#7d522a';
+        }
+      }
+
+      node.add(
+        this.add
+          .text(0, 97, subText, {
+            fontFamily: FONTS.ui,
+            fontSize: '13.5px',
+            fontStyle: '800',
+            color: subColor,
+          })
+          .setOrigin(0.5)
+      );
+
+      // Bouncing Daily Free Gift Chest badge on completed villages with unclaimed daily gift
+      if (giftReady) {
+        const chestBadge = this.add.container(88, -56);
+        const cg = this.add.graphics();
+        cg.fillStyle(0xffe169, 1);
+        cg.fillCircle(0, 0, 27);
+        cg.lineStyle(3, 0x803d00, 1);
+        cg.strokeCircle(0, 0, 27);
+        chestBadge.add(cg);
+        chestBadge.add(this.add.image(0, -1, 'icon_gift_chest').setDisplaySize(38, 40));
+        node.add(chestBadge);
+
+        this.tweens.add({
+          targets: chestBadge,
+          scale: { from: 0.94, to: 1.09 },
+          duration: 680,
+          yoyo: true,
+          repeat: -1,
+          ease: 'Sine.easeInOut',
+        });
+      }
+
+      // Interactive hitbox
+      const hit = this.add
+        .rectangle(0, 12, 238, 224, 0x000000, 0.001)
+        .setInteractive({ useHandCursor: true });
+      hit.on('pointerdown', () => {
+        this.tweens.add({ targets: node, scale: 0.94, duration: 70 });
+      });
+      hit.on('pointerout', () => {
+        this.tweens.add({ targets: node, scale: 1, duration: 90 });
+      });
+      hit.on('pointerup', () => {
+        this.tweens.add({ targets: node, scale: 1, duration: 90 });
+        this.soundMgr.unlock();
+        if (!unlocked) {
+          this.soundMgr.playInvalid();
+          this.tweens.add({
+            targets: node,
+            x: v.mapPos.x + 8,
+            duration: 55,
+            yoyo: true,
+            repeat: 2,
+          });
+          this._luluSay(`${v.silhouetteHint} ${v.lockedHint}`, 'curious', true);
+          return;
+        }
+        this.soundMgr.playSelect();
+        progressStore.setActiveVillageId(v.id);
+        this.scene.start('VillageScene', {
+          villageId: v.id,
+          returnScene: 'VillageWorldScene',
+        });
+      });
+      node.add(hit);
+    });
+  }
+
+  _buildLuluStrip() {
+    const luluY = 1172;
+    const container = this.add.container(0, 0).setDepth(22);
+
+    const bx = 194;
+    const by = luluY - 64;
+    const bw = 500;
+    const bh = 128;
+
+    const bubble = this.add.graphics();
+    bubble.fillStyle(0x3b1f0b, 0.48);
+    bubble.fillRoundedRect(bx, by + 8, bw, bh, 22);
+    bubble.fillStyle(0x522a0d, 1);
+    bubble.fillRoundedRect(bx, by, bw, bh, 22);
+    bubble.fillStyle(0xfdf5e6, 1);
+    bubble.fillRoundedRect(bx + 5, by + 5, bw - 10, bh - 10, 18);
+    bubble.lineStyle(2, 0xd8b884, 0.9);
+    bubble.strokeRoundedRect(bx + 9, by + 9, bw - 18, bh - 18, 15);
+    bubble.fillStyle(0xfdf5e6, 1);
+    bubble.fillTriangle(bx + 6, by + 54, bx - 16, by + 68, bx + 6, by + 82);
+    container.add(bubble);
+
+    container.add(
+      this.add
+        .text(bx + 22, by + 23, 'Lulu · World Guide', {
+          fontFamily: FONTS.ui,
+          fontSize: '14px',
+          fontStyle: '800',
+          color: '#207a42',
+        })
+        .setOrigin(0, 0.5)
+    );
+
+    this.luluSpeechText = this.add
+      .text(bx + 22, by + 72, '', {
+        fontFamily: FONTS.ui,
+        fontSize: '17px',
+        fontStyle: '700',
+        color: '#3f220a',
+        wordWrap: { width: bw - 42 },
+        lineSpacing: 4,
+      })
+      .setOrigin(0, 0.5);
+    container.add(this.luluSpeechText);
+
+    this.luluSprite = this.add
+      .image(98, luluY, 'lulu_happy')
+      .setDisplaySize(156, 172)
+      .setInteractive({ useHandCursor: true });
+    container.add(this.luluSprite);
+
+    this.tweens.add({
+      targets: this.luluSprite,
+      y: luluY - 6,
+      duration: 1450,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+
+    this.luluSprite.on('pointerup', () => {
+      this.soundMgr.unlock();
+      this.soundMgr.playSelect();
+      const line = LULU_LINES.tapChatter[this.chatterIndex % LULU_LINES.tapChatter.length];
+      this.chatterIndex += 1;
+      this._luluSay(line, 'curious', true);
+    });
+  }
+
+  _luluSay(text, expression = 'happy', hop = false) {
+    if (this.luluSprite) {
+      this.luluSprite.setTexture(`lulu_${expression}`);
+      if (hop) {
+        this.tweens.add({
+          targets: this.luluSprite,
+          scaleX: (156 / 200) * 1.09,
+          scaleY: (172 / 220) * 1.09,
+          duration: 120,
+          yoyo: true,
+          ease: 'Back.easeOut',
+        });
+      }
+    }
+    if (this.luluSpeechText) {
+      this.luluSpeechText.setText(text).setAlpha(0);
+      this.tweens.add({
+        targets: this.luluSpeechText,
+        alpha: 1,
+        duration: 180,
+      });
+    }
+  }
+
+  _setInitialSpeech() {
+    const giftCount = progressStore.getAvailableVillageGiftCount();
+    if (this.newlyUnlockedId) {
+      const unlockedV = VILLAGES.find((v) => v.id === this.newlyUnlockedId);
+      if (unlockedV) {
+        this._luluSay(
+          `${unlockedV.name} is now open! Tap the glowing island to begin exploring!`,
+          'excited',
+          true
+        );
+        return;
+      }
+    }
+    if (giftCount > 0) {
+      this._luluSay(
+        `You have ${giftCount} daily free ${giftCount === 1 ? 'gift' : 'gifts'} waiting in completed villages! Tap the gift chest badge to claim!`,
+        'excited',
+        true
+      );
+      return;
+    }
+    this._luluSay(LULU_LINES.worldIntro, 'happy', false);
+  }
+}

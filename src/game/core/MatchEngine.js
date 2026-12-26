@@ -26,6 +26,7 @@ export class MatchEngine {
     this.moss = [];
     this.chestHp = [];
     this.crownCols = new Set();
+    this.reverseGravity = false;
   }
 
   randomType() {
@@ -104,6 +105,7 @@ export class MatchEngine {
     this.chestHp = Array.from({ length: this.rows }, () => Array(this.cols).fill(0));
     this.specials = Array.from({ length: this.rows }, () => Array(this.cols).fill(SPECIAL_TYPES.NONE));
     this.crownCols = new Set();
+    this.reverseGravity = Boolean(levelConfig && levelConfig.reverseGravity);
 
     if (levelConfig) {
       (levelConfig.ice || []).forEach(([r, c, layers]) => {
@@ -500,6 +502,52 @@ export class MatchEngine {
   applyGravityForColumn(c, cascadeDepth = 0) {
     const moves = [];
     const spawns = [];
+
+    if (this.reverseGravity) {
+      let r = 0;
+      while (r < this.rows) {
+        if (!this.isActive(r, c) || this.isStaticBlocker(r, c) || this.locks[r][c] > 0) {
+          r += 1;
+          continue;
+        }
+
+        const segTop = r;
+        while (r < this.rows && this.isActive(r, c) && !this.isStaticBlocker(r, c) && this.locks[r][c] === 0) {
+          r += 1;
+        }
+        const segBottom = r - 1;
+
+        let writeRow = segTop;
+        for (let row = segTop; row <= segBottom; row += 1) {
+          if (this.grid[row][c] !== null) {
+            if (row !== writeRow) {
+              this.grid[writeRow][c] = this.grid[row][c];
+              this.grid[row][c] = null;
+              this.specials[writeRow][c] = this.specials[row][c];
+              this.specials[row][c] = SPECIAL_TYPES.NONE;
+              moves.push({ fromRow: row, col: c, toRow: writeRow });
+            }
+            writeRow += 1;
+          }
+        }
+
+        let spawnOffset = 1;
+        for (let row = writeRow; row <= segBottom; row += 1) {
+          const type = this._pickRefillType(row, c, cascadeDepth);
+          this.grid[row][c] = type;
+          this.specials[row][c] = SPECIAL_TYPES.NONE;
+          spawns.push({
+            col: c,
+            toRow: row,
+            spawnRow: segBottom + spawnOffset,
+            type,
+          });
+          spawnOffset += 1;
+        }
+      }
+
+      return { moves, spawns };
+    }
 
     let r = this.rows - 1;
     while (r >= 0) {

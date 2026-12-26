@@ -12,15 +12,30 @@ import {
   TIMINGS,
 } from '../config/gameConfig.js';
 import { getLevelConfig, TOTAL_LEVELS } from '../config/levels.js';
+import {
+  buildDailyChallengeConfig,
+  getLocalDateKey,
+  getStreakRewardForDay,
+  getYesterdayDateKey,
+} from '../config/dailyConfig.js';
+import { getNextAffordableBuilding } from '../config/villageConfig.js';
 import { CELL_TYPES, MatchEngine } from '../core/MatchEngine.js';
 import { progressStore } from '../core/ProgressStore.js';
 import { soundManager } from '../assets/SoundManager.js';
+import {
+  TUTORIAL_DEFINITIONS,
+  getLevelTutorialKey,
+  showPreLevelModal,
+  showNewMechanicModal,
+  createHandSwipeGuide,
+} from '../ui/TutorialOverlay.js';
 
 const JEWEL_DISPLAY_SIZE = 72;
 const JEWEL_BASE_SCALE = JEWEL_DISPLAY_SIZE / 256;
 const MECH_DISPLAY_SIZE = 72;
 
 const STATE = {
+  PRE_LEVEL: 'PRE_LEVEL',
   IDLE: 'IDLE',
   SHUFFLING: 'SHUFFLING',
   BONUS: 'BONUS',
@@ -28,8 +43,16 @@ const STATE = {
   LOSE: 'LOSE',
 };
 
+
 function formatNumber(n) {
   return Math.round(n).toLocaleString('en-US');
+}
+
+function formatClock(sec) {
+  const s = Math.max(0, Math.ceil(sec));
+  const m = Math.floor(s / 60);
+  const rem = String(s % 60).padStart(2, '0');
+  return `${m}:${rem}`;
 }
 
 export class GameScene extends Phaser.Scene {
@@ -98,11 +121,26 @@ export class GameScene extends Phaser.Scene {
     this.shardPool = [];
     // Active special-gem ambient FX (sprite -> fx bundle)
     this.specialFxMap = new Map();
+    this.preLevelModal = null;
+    this.handSwipeGuide = null;
+    this._onPreLevelStart = null;
+    this.isDaily = false;
+    this.dailyDateKey = getLocalDateKey();
+    this.returnScene = 'MapScene';
+    this.timeLeft = 0;
+    this.dailyTimerEvent = null;
+    this.movesDialLabel = null;
+    this.lastDailyResult = null;
   }
 
   init(data) {
+    this.isDaily = Boolean(data && data.mode === 'daily');
+    this.dailyDateKey = (data && data.dailyDateKey) || getLocalDateKey();
+    this.returnScene = (data && data.returnScene) || (this.isDaily ? 'VillageScene' : 'MapScene');
     this.levelIndex = data && typeof data.levelIndex === 'number' ? data.levelIndex : 0;
-    this.level = getLevelConfig(this.levelIndex);
+    this.level = this.isDaily
+      ? buildDailyChallengeConfig(this.dailyDateKey)
+      : getLevelConfig(this.levelIndex);
   }
 
   create() {
@@ -118,10 +156,13 @@ export class GameScene extends Phaser.Scene {
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.runId += 1;
+      this._clearModal();
+      this._clearHandGuide();
       this._stopHint();
       if (this.time) this.time.removeAllEvents();
       this.specialFxMap.clear();
     });
+
 
     this.resetLevel();
   }
@@ -327,6 +368,35 @@ export class GameScene extends Phaser.Scene {
         ease: 'Sine.easeInOut',
       });
     });
+
+    // 4. Upward drift chevrons when Reversed Gravity is active
+    if (this.level && this.level.reverseGravity) {
+      const revArrows = this.add.graphics();
+      for (let c = 0; c < cols; c += 1) {
+        let topRow = -1;
+        for (let r = 0; r < rows; r += 1) {
+          if (this.engine.isActive(r, c)) {
+            topRow = r;
+            break;
+          }
+        }
+        if (topRow === -1) continue;
+        const pos = this._cellCenter(topRow, c);
+        const ay = pos.y - cellSize / 2 - 12;
+        revArrows.fillStyle(0x8ae8ff, 0.92);
+        revArrows.fillTriangle(pos.x, ay - 7, pos.x - 8, ay + 5, pos.x + 8, ay + 5);
+      }
+      this.boardBgGroup.add(revArrows);
+      this.tweens.add({
+        targets: revArrows,
+        y: -5,
+        alpha: { from: 0.95, to: 0.45 },
+        duration: 620,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
+      });
+    }
   }
 
   /* =========================================================
@@ -364,7 +434,7 @@ export class GameScene extends Phaser.Scene {
       if (this.state === STATE.BONUS) return;
       this.soundMgr.unlock();
       this.soundMgr.playSelect();
-      this.scene.start('MapScene');
+      this.scene.start(this.returnScene || 'MapScene');
     });
 
     this._createIconButton(538, 54, 'restart', () => {
@@ -405,7 +475,7 @@ export class GameScene extends Phaser.Scene {
     movesWell.lineStyle(2, 0xd8b683, 0.9);
     movesWell.strokeRoundedRect(dialX + 6, dialY + 6, dialW - 12, dialH - 12, 11);
 
-    this.add
+    this.movesDialLabel = this.add
       .text(dialX + dialW / 2, dialY + 26, 'MOVES', {
         fontFamily: FONTS.ui,
         fontSize: '14px',
@@ -813,8 +883,19 @@ export class GameScene extends Phaser.Scene {
   _onBoosterClicked(key) {
     if (!this._canAcceptPlayerInput()) return;
     this.soundMgr.unlock();
+    this._clearHandGuide();
+
+    if (!progressStore.hasSeenTutorial(key) && TUTORIAL_DEFINITIONS[key]) {
+      this.state = STATE.PRE_LEVEL;
+      this.preLevelModal = showNewMechanicModal(this, TUTORIAL_DEFINITIONS[key], () => {
+        this.preLevelModal = null;
+        this.state = STATE.IDLE;
+      });
+      return;
+    }
 
     if (key === BOOSTER_TYPES.SHUFFLE) {
+
       if (this.activeOps > 0) return;
       if (progressStore.getBoosterCount(key) <= 0) {
         this.soundMgr.playInvalid();
@@ -920,6 +1001,7 @@ export class GameScene extends Phaser.Scene {
   resetLevel() {
     this.runId += 1;
     this._clearModal();
+    this._clearHandGuide();
     this._stopHint();
     this.time.removeAllEvents();
     this.specialFxMap.clear();
@@ -932,18 +1014,24 @@ export class GameScene extends Phaser.Scene {
     });
     this._initVfxPools();
 
-    this.level = getLevelConfig(this.levelIndex);
+    this.level = this.isDaily
+      ? buildDailyChallengeConfig(this.dailyDateKey)
+      : getLevelConfig(this.levelIndex);
     this.engine = new MatchEngine(this.level.rows, this.level.cols, this.level.jewelCount);
     this.engine.generateBoard(this.level);
 
     this.score = 0;
     this.displayScore = 0;
     this.movesLeft = this.level.moves;
+    this.timeLeft = this.level.isTimed ? this.level.timeLimitSec : 0;
+    this.dailyTimerEvent = null;
+    this.lastDailyResult = null;
     this.selected = null;
     this.dragStartCell = null;
     this.dragStartPointer = null;
     this.hasSwappedOnce = false;
-    this.state = STATE.IDLE;
+    this.state = STATE.PRE_LEVEL;
+
     this.collectedByType = {};
     this.clearedIce = 0;
     this.openedChests = 0;
@@ -958,14 +1046,23 @@ export class GameScene extends Phaser.Scene {
     this.activeBooster = null;
     if (this.boosterBar) this._refreshBoosterHud();
 
-    if (this.levelTitleText) this.levelTitleText.setText(`Level ${this.level.id}`);
+    if (this.levelTitleText) {
+      this.levelTitleText.setText(this.isDaily ? 'Daily Challenge' : `Level ${this.level.id}`);
+      this.levelTitleText.setFontSize(this.isDaily ? '32px' : '38px');
+    }
+    if (this.movesDialLabel) {
+      this.movesDialLabel.setText(this.level.isTimed ? 'TIME' : 'MOVES');
+    }
     if (this.chapterSubtitle) {
-      const tag = this.level.isBreather
-        ? 'Breather'
-        : this.level.isMilestone
-          ? 'Milestone'
-          : this.level.mechanicBadge || this.level.chapterTitle;
+      const tag = this.isDaily
+        ? this.level.mechanicBadge
+        : this.level.isBreather
+          ? 'Breather'
+          : this.level.isMilestone
+            ? 'Milestone'
+            : this.level.mechanicBadge || this.level.chapterTitle;
       this.chapterSubtitle.setText(tag);
+      this.chapterSubtitle.setFontSize(this.isDaily ? '16px' : '18px');
       this.chapterSubtitle.setX(this.levelTitleText.x + this.levelTitleText.width + 12);
     }
 
@@ -977,11 +1074,13 @@ export class GameScene extends Phaser.Scene {
     if (this.selectionRing) this.selectionRing.setVisible(false);
 
     if (this.swipeHintText) {
-      const hintLine = this.level.mechanicBadge
-        ? `New: ${this.level.mechanicBadge}`
-        : this.level.isBreather
-          ? 'Extra moves breather level'
-          : 'Swipe adjacent jewels to match 3';
+      const hintLine = this.isDaily
+        ? this.level.twist.luluTip
+        : this.level.mechanicBadge
+          ? `New: ${this.level.mechanicBadge}`
+          : this.level.isBreather
+            ? 'Extra moves breather level'
+            : 'Swipe adjacent jewels to match 3';
       this.swipeHintText.setText(hintLine).setAlpha(0.95).setVisible(true);
     }
 
@@ -1038,8 +1137,100 @@ export class GameScene extends Phaser.Scene {
     }
 
     this._startAmbientGemTwinkle();
-    this._scheduleHint();
+    this._showPreLevelFlow();
   }
+
+  _showPreLevelFlow() {
+    this.state = STATE.PRE_LEVEL;
+    const tutKey = getLevelTutorialKey(this.level);
+    if (tutKey && !progressStore.hasSeenTutorial(tutKey) && TUTORIAL_DEFINITIONS[tutKey]) {
+      this.preLevelModal = showNewMechanicModal(this, TUTORIAL_DEFINITIONS[tutKey], () => {
+        this.preLevelModal = null;
+        this._showPreLevelGoalsPopup();
+      });
+    } else {
+      this._showPreLevelGoalsPopup();
+    }
+  }
+
+  _showPreLevelGoalsPopup() {
+    this.state = STATE.PRE_LEVEL;
+    const onStart = () => {
+      this.preLevelModal = null;
+      this._onPreLevelStart = null;
+      this.state = STATE.IDLE;
+      if (this.level && this.level.isTimed) {
+        this._startDailyTimer();
+      }
+      this._scheduleHint();
+      if (!this.isDaily && this.level.id === 1 && !this.hasSwappedOnce) {
+        this._showFirstMoveHandGuide();
+      }
+    };
+    this._onPreLevelStart = onStart;
+    this.preLevelModal = showPreLevelModal(
+      this,
+      this.level,
+      onStart,
+      () => {
+        this.preLevelModal = null;
+        this._onPreLevelStart = null;
+        this.scene.start(this.returnScene || 'MapScene');
+      }
+    );
+  }
+
+  _startDailyTimer() {
+    if (!this.level || !this.level.isTimed) return;
+    if (this.dailyTimerEvent) {
+      this.dailyTimerEvent.remove(false);
+      this.dailyTimerEvent = null;
+    }
+    const runId = this.runId;
+    this.dailyTimerEvent = this.time.addEvent({
+      delay: 1000,
+      loop: true,
+      callback: () => {
+        if (runId !== this.runId || !this.sys || !this.sys.isActive()) return;
+        if (
+          this.state === STATE.WIN ||
+          this.state === STATE.LOSE ||
+          this.state === STATE.BONUS ||
+          this.state === STATE.PRE_LEVEL
+        ) {
+          return;
+        }
+        this.timeLeft = Math.max(0, this.timeLeft - 1);
+        this._refreshMovesHud(this.timeLeft <= 10);
+        if (this.timeLeft > 0 && this.timeLeft <= 10) {
+          this.soundMgr.playBonusTick(Math.max(0, 10 - this.timeLeft));
+        }
+        if (this.timeLeft <= 0) {
+          if (this.dailyTimerEvent) {
+            this.dailyTimerEvent.remove(false);
+            this.dailyTimerEvent = null;
+          }
+          this._clearSelection();
+          this._stopHint();
+          if (this.activeOps === 0 && this.colBusy.every((v) => v === 0)) {
+            this._checkSettled();
+          }
+        }
+      },
+    });
+  }
+
+  _showFirstMoveHandGuide() {
+    this._clearHandGuide();
+    if (!this.engine) return;
+    const moves = this.engine.findValidMoves();
+    if (moves.length === 0) return;
+    const firstMove = moves[0];
+    const posA = this._cellCenter(firstMove.a.row, firstMove.a.col);
+    const posB = this._cellCenter(firstMove.b.row, firstMove.b.col);
+    this.handSwipeGuide = createHandSwipeGuide(this, posA, posB);
+  }
+
 
   _createCellSprite(val, row, col, x, y) {
     if (val === null || val === undefined) return null;
@@ -1260,11 +1451,12 @@ export class GameScene extends Phaser.Scene {
   }
 
   _canAcceptPlayerInput() {
+    const hasBudget = this.level && this.level.isTimed ? this.timeLeft > 0 : this.movesLeft > 0;
     return (
       this.state === STATE.IDLE &&
       this.activeOps === 0 &&
       this.colBusy.every((v) => v === 0) &&
-      this.movesLeft > 0
+      hasBudget
     );
   }
 
@@ -1378,13 +1570,26 @@ export class GameScene extends Phaser.Scene {
 
   _refreshMovesHud(animate = true) {
     if (!this.movesText) return;
-    this.movesText.setText(String(this.movesLeft));
-    if (this.movesLeft <= 5) {
-      this.movesText.setColor('#c92a2a');
-    } else if (this.movesLeft <= 8) {
-      this.movesText.setColor('#b85d00');
+    if (this.level && this.level.isTimed) {
+      this.movesText.setText(formatClock(this.timeLeft));
+      this.movesText.setFontSize('40px');
+      if (this.timeLeft <= 10) {
+        this.movesText.setColor('#c92a2a');
+      } else if (this.timeLeft <= 20) {
+        this.movesText.setColor('#b85d00');
+      } else {
+        this.movesText.setColor('#3f220d');
+      }
     } else {
-      this.movesText.setColor('#3f220d');
+      this.movesText.setText(String(this.movesLeft));
+      this.movesText.setFontSize('52px');
+      if (this.movesLeft <= 5) {
+        this.movesText.setColor('#c92a2a');
+      } else if (this.movesLeft <= 8) {
+        this.movesText.setColor('#b85d00');
+      } else {
+        this.movesText.setColor('#3f220d');
+      }
     }
 
     if (animate) {
@@ -1404,6 +1609,7 @@ export class GameScene extends Phaser.Scene {
   _bindInput() {
     this.input.on('pointerdown', (pointer) => {
       this.soundMgr.unlock();
+      this._clearHandGuide();
       if (!this._canAcceptPlayerInput()) return;
       const cell = this._pointerToCell(pointer.x, pointer.y);
 
@@ -1497,8 +1703,14 @@ export class GameScene extends Phaser.Scene {
       }
     });
     this.input.keyboard.on('keydown-ENTER', () => {
+      if (this.state === STATE.PRE_LEVEL && this._onPreLevelStart) {
+        this._onPreLevelStart();
+        return;
+      }
       if (this.state === STATE.WIN) {
-        if (this.level.id < TOTAL_LEVELS) {
+        if (this.isDaily) {
+          this.scene.start('VillageScene');
+        } else if (this.level.id < TOTAL_LEVELS) {
           this.scene.start('GameScene', { levelIndex: this.levelIndex + 1 });
         } else {
           this.scene.start('MapScene');
@@ -1508,11 +1720,16 @@ export class GameScene extends Phaser.Scene {
       }
     });
     this.input.keyboard.on('keydown-SPACE', () => {
+      if (this.state === STATE.PRE_LEVEL && this._onPreLevelStart) {
+        this._onPreLevelStart();
+        return;
+      }
       if (this.state === STATE.WIN || this.state === STATE.LOSE) {
         this.resetLevel();
       }
     });
   }
+
 
   _selectCell(cell) {
     this._clearSelection();
@@ -1675,7 +1892,7 @@ export class GameScene extends Phaser.Scene {
       progressStore.consumeBooster(BOOSTER_TYPES.FREE_SWAP);
       this._refreshBoosterHud();
       if (this.swipeHintText) this.swipeHintText.setVisible(false);
-    } else {
+    } else if (!this.level.isTimed) {
       this.movesLeft = Math.max(0, this.movesLeft - 1);
       this._refreshMovesHud(true);
     }
@@ -2861,7 +3078,7 @@ export class GameScene extends Phaser.Scene {
         this.sprites[toRow][col] = sprite;
         if (!sprite) return;
         const target = this._cellCenter(toRow, col);
-        scheduleFastFall(sprite, toRow - fromRow, target.y, col);
+        scheduleFastFall(sprite, Math.abs(toRow - fromRow), target.y, col);
       });
 
       spawns.forEach(({ col, toRow, spawnRow, type }) => {
@@ -2870,7 +3087,7 @@ export class GameScene extends Phaser.Scene {
         const sprite = this._createCellSprite(type, toRow, col, start.x, start.y);
         this.sprites[toRow][col] = sprite;
         if (!sprite) return;
-        scheduleFastFall(sprite, toRow - spawnRow, target.y, col);
+        scheduleFastFall(sprite, Math.abs(toRow - spawnRow), target.y, col);
       });
     });
 
@@ -2880,9 +3097,10 @@ export class GameScene extends Phaser.Scene {
   _smallBounceLand(sprite, targetY) {
     if (!sprite || !sprite.active) return;
     const baseScale = sprite.getData('baseScale') || JEWEL_BASE_SCALE;
+    const bounceDy = this.level && this.level.reverseGravity ? 6 : -6;
     this.tweens.add({
       targets: sprite,
-      y: targetY - 6,
+      y: targetY + bounceDy,
       scaleX: baseScale * 1.07,
       scaleY: baseScale * 0.93,
       duration: 38,
@@ -2940,8 +3158,13 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    // 3. Lose ONLY when moves strictly reach 0 AFTER all cascades and ops have settled!
-    if (this.movesLeft <= 0) {
+    // 3. Lose ONLY when moves or timer strictly reach 0 AFTER all cascades and ops have settled!
+    const outOfBudget = this.level.isTimed ? this.timeLeft <= 0 : this.movesLeft <= 0;
+    if (outOfBudget) {
+      if (this.dailyTimerEvent) {
+        this.dailyTimerEvent.remove(false);
+        this.dailyTimerEvent = null;
+      }
       this.state = STATE.LOSE;
       this.soundMgr.playLose();
       this._showEndModal(false);
@@ -3009,36 +3232,86 @@ export class GameScene extends Phaser.Scene {
   _triggerWinSequence() {
     const runId = this.runId;
     this.state = STATE.BONUS;
-    this.lastUnusedMoves = Math.max(0, this.movesLeft);
-    this.lastMoveBonus = this.lastUnusedMoves * SCORING.moveBonusPoints;
+    if (this.dailyTimerEvent) {
+      this.dailyTimerEvent.remove(false);
+      this.dailyTimerEvent = null;
+    }
+
+    const isTimed = Boolean(this.level && this.level.isTimed);
+    const ptsPerUnit = isTimed ? 40 : SCORING.moveBonusPoints;
+    this.lastUnusedMoves = isTimed ? Math.max(0, Math.ceil(this.timeLeft)) : Math.max(0, this.movesLeft);
+    this.lastMoveBonus = this.lastUnusedMoves * ptsPerUnit;
 
     const finishWin = () => {
       if (runId !== this.runId || !this.sys || !this.sys.isActive()) return;
-      const earned = Math.max(1, this.level.starThresholds.filter((t) => this.score >= t).length);
-      const earnedBoosters = progressStore.recordWin(this.level.id, this.score, earned, TOTAL_LEVELS);
+      let earned = Math.max(1, this.level.starThresholds.filter((t) => this.score >= t).length);
+      if (!isTimed && this.lastUnusedMoves >= 7) {
+        earned = 3;
+      }
+      this.displayScore = this.score;
+      if (this.scoreText) {
+        this.scoreText.setText(formatNumber(this.displayScore));
+      }
+      this._updateProgressBar();
+      if (earned === 3 && this.starTicks) {
+        this.starTicks.forEach((tick) => tick.clearTint());
+      }
+
+      let earnedBoosters = [];
+      let replayInfo = null;
+      if (this.isDaily) {
+        const [yy, mm, dd] = String(this.dailyDateKey || getLocalDateKey()).split('-').map(Number);
+        const yKey = yy && mm && dd
+          ? getYesterdayDateKey(new Date(yy, mm - 1, dd))
+          : getYesterdayDateKey();
+        const dStatus = progressStore.getDailyStatus(this.dailyDateKey, yKey);
+        const rewardSpec = getStreakRewardForDay(dStatus.nextClaimStreak);
+        const res = progressStore.recordDailyWin(this.dailyDateKey, yKey, rewardSpec);
+        this.lastDailyResult = res;
+        earnedBoosters = res.boostersEarned || [];
+      } else {
+        const prevStars = progressStore.getStars(this.level.id);
+        earnedBoosters = progressStore.recordWin(this.level.id, this.score, earned, TOTAL_LEVELS);
+        const bestStars = progressStore.getStars(this.level.id);
+        const bestScore = progressStore.getBestScore(this.level.id);
+        replayInfo = {
+          isReplay: prevStars > 0,
+          prevStars,
+          bestStars,
+          bestScore,
+          starGain: Math.max(0, bestStars - prevStars),
+        };
+      }
       this._refreshBoosterHud();
       this.state = STATE.WIN;
       this.soundMgr.playWin();
-      this._showEndModal(true, earned, earnedBoosters);
+      this._showEndModal(true, earned, earnedBoosters, replayInfo);
     };
 
-    if (this.movesLeft <= 0) {
+    if (this.lastUnusedMoves <= 0) {
       finishWin();
       return;
     }
 
-    this._showToast(`+${SCORING.moveBonusPoints} Move Bonus!`);
+    this._showToast(isTimed ? `+${ptsPerUnit} Time Bonus!` : `+${SCORING.moveBonusPoints} Move Bonus!`);
     let step = 0;
+    const chunkPerTick = isTimed ? Math.max(1, Math.ceil(this.timeLeft / 14)) : 1;
 
     const tick = () => {
       if (runId !== this.runId || !this.sys || !this.sys.isActive()) return;
-      if (this.movesLeft <= 0) {
+      const remaining = isTimed ? this.timeLeft : this.movesLeft;
+      if (remaining <= 0) {
         this.time.delayedCall(380, finishWin);
         return;
       }
 
-      this.movesLeft -= 1;
-      this.score += SCORING.moveBonusPoints;
+      const consume = Math.min(remaining, chunkPerTick);
+      if (isTimed) {
+        this.timeLeft = Math.max(0, this.timeLeft - consume);
+      } else {
+        this.movesLeft = Math.max(0, this.movesLeft - consume);
+      }
+      this.score += consume * ptsPerUnit;
       this._refreshMovesHud(true);
       this.soundMgr.playBonusTick(step);
       step += 1;
@@ -3056,7 +3329,7 @@ export class GameScene extends Phaser.Scene {
         onComplete: () => this._releaseToPool(orb),
       });
 
-      this.time.delayedCall(95, tick);
+      this.time.delayedCall(90, tick);
     };
 
     this.time.delayedCall(260, tick);
@@ -3259,7 +3532,20 @@ export class GameScene extends Phaser.Scene {
       this.modalGroup.destroy(true);
       this.modalGroup = null;
     }
+    if (this.preLevelModal) {
+      this.preLevelModal.destroy(true);
+      this.preLevelModal = null;
+    }
+    this._onPreLevelStart = null;
   }
+
+  _clearHandGuide() {
+    if (this.handSwipeGuide) {
+      this.handSwipeGuide.destroy();
+      this.handSwipeGuide = null;
+    }
+  }
+
 
   _makeModalButton(x, y, w, h, label, primary, isWin, onClick) {
     const btn = this.add.container(x, y);
@@ -3302,7 +3588,7 @@ export class GameScene extends Phaser.Scene {
     return btn;
   }
 
-  _showEndModal(isWin, earnedStars = 1, earnedBoosters = []) {
+  _showEndModal(isWin, earnedStars = 1, earnedBoosters = [], replayInfo = null) {
     this._clearModal();
     this._stopHint();
 
@@ -3341,9 +3627,19 @@ export class GameScene extends Phaser.Scene {
     plate.fillRoundedRect(-cw / 2 + pad, -ch / 2 + pad, cw - pad * 2, ch - pad * 2, 18);
     card.add(plate);
 
+    const modalTitle = this.isDaily
+      ? isWin
+        ? 'Daily Clear!'
+        : this.level.isTimed
+          ? "Time's Up!"
+          : 'Out of Moves'
+      : isWin
+        ? `Level ${this.level.id} Clear!`
+        : 'Out of Moves';
+
     card.add(
       this.add
-        .text(0, -ch / 2 + 72, isWin ? `Level ${this.level.id} Clear!` : 'Out of Moves', {
+        .text(0, -ch / 2 + 72, modalTitle, {
           fontFamily: FONTS.display,
           fontSize: '42px',
           fontStyle: '700',
@@ -3366,14 +3662,28 @@ export class GameScene extends Phaser.Scene {
         .map((g) => ({ g, rem: this._getGoalRemaining(g) }))
         .filter((x) => x.rem > 0)
         .map((x) => `${formatNumber(x.rem)} ${labels[x.g.type] || x.g.type}`);
-      return parts.length > 0 ? `0 moves left · Needed: ${parts.join(', ')}` : '0 moves left after all cascades';
+      const budgetPrefix = this.level.isTimed ? '0:00 left' : '0 moves left';
+      return parts.length > 0 ? `${budgetPrefix} · Needed: ${parts.join(', ')}` : `${budgetPrefix} after all cascades`;
     };
 
-    const outcomeSubtitle = isWin
-      ? this.lastUnusedMoves > 0
-        ? `Goal Completed! · +${formatNumber(this.lastMoveBonus)} move bonus (${this.lastUnusedMoves} left)`
-        : 'Goal Completed on your final move!'
-      : remainingSummary();
+    let outcomeSubtitle;
+    if (isWin && this.isDaily && this.lastDailyResult) {
+      const dRes = this.lastDailyResult;
+      outcomeSubtitle = dRes.alreadyClaimed
+        ? `Daily Twist Cleared · Streak: ${dRes.streak} Day${dRes.streak === 1 ? '' : 's'}`
+        : `Streak: Day ${dRes.streak}! · +${dRes.starsEarned} Village Stars`;
+    } else if (isWin && this.level.isTimed) {
+      outcomeSubtitle =
+        this.lastUnusedMoves > 0
+          ? `Goal Completed! · +${formatNumber(this.lastMoveBonus)} time bonus (${this.lastUnusedMoves}s left)`
+          : 'Goal Completed just in time!';
+    } else {
+      outcomeSubtitle = isWin
+        ? this.lastUnusedMoves > 0
+          ? `Goal Completed! · +${formatNumber(this.lastMoveBonus)} move bonus (${this.lastUnusedMoves} left)`
+          : 'Goal Completed on your final move!'
+        : remainingSummary();
+    }
 
     card.add(
       this.add
@@ -3439,6 +3749,30 @@ export class GameScene extends Phaser.Scene {
         .setOrigin(0.5)
     );
 
+    if (isWin && !this.isDaily && replayInfo?.isReplay) {
+      const replayY = earnedBoosters.length > 0 ? statY + 86 : statY + 98;
+      let replayMsg = '';
+      let replayColor = '#6e4722';
+      if (replayInfo.starGain > 0) {
+        replayMsg = `New Best! +${replayInfo.starGain} Village ★ · Best: ${'★'.repeat(replayInfo.bestStars)}`;
+        replayColor = '#1d7536';
+      } else if (replayInfo.bestStars > earnedStars) {
+        replayMsg = `Best Kept: ${'★'.repeat(replayInfo.bestStars)} · High Score: ${formatNumber(replayInfo.bestScore)}`;
+      } else {
+        replayMsg = `Best Record: ${'★'.repeat(replayInfo.bestStars)} · High Score: ${formatNumber(replayInfo.bestScore)}`;
+      }
+      card.add(
+        this.add
+          .text(0, replayY, replayMsg, {
+            fontFamily: FONTS.ui,
+            fontSize: '16px',
+            fontStyle: '800',
+            color: replayColor,
+          })
+          .setOrigin(0.5)
+      );
+    }
+
     if (isWin && Array.isArray(earnedBoosters) && earnedBoosters.length > 0) {
       const iconMap = {
         hammer: ASSET_KEYS.boosterHammer,
@@ -3450,15 +3784,16 @@ export class GameScene extends Phaser.Scene {
         shuffle: 'Shuffle',
         freeSwap: 'Free Swap',
       };
-      const rewardY = statY + 104;
-      const spacing = earnedBoosters.length === 1 ? 0 : 140;
-      earnedBoosters.forEach((bKey, idx) => {
-        const bx = (idx - (earnedBoosters.length - 1) / 2) * spacing;
-        const ic = this.add.image(bx - 36, rewardY, iconMap[bKey] || ASSET_KEYS.star).setDisplaySize(38, 38);
+      const rewardY = !this.isDaily && replayInfo?.isReplay ? statY + 118 : statY + 104;
+      const shown = earnedBoosters.slice(0, 3);
+      const spacing = shown.length === 1 ? 0 : shown.length === 2 ? 160 : 142;
+      shown.forEach((bKey, idx) => {
+        const bx = (idx - (shown.length - 1) / 2) * spacing;
+        const ic = this.add.image(bx - 38, rewardY, iconMap[bKey] || ASSET_KEYS.star).setDisplaySize(34, 34);
         const lb = this.add
-          .text(bx - 12, rewardY, `+1 ${nameMap[bKey] || ''}`, {
+          .text(bx - 16, rewardY, `+1 ${nameMap[bKey] || ''}`, {
             fontFamily: FONTS.ui,
-            fontSize: '18px',
+            fontSize: '16px',
             fontStyle: '800',
             color: '#246b37',
           })
@@ -3467,8 +3802,34 @@ export class GameScene extends Phaser.Scene {
       });
     }
 
-    const hasNext = this.level.id < TOTAL_LEVELS;
-    if (isWin) {
+    const vState = progressStore.getVillageState();
+    const canBuildVillage = Boolean(
+      getNextAffordableBuilding(
+        vState.buildings,
+        progressStore.getAvailableVillageStars(),
+        vState.unlockedVillages
+      )
+    );
+    const hasNext = !this.isDaily && this.level.id < TOTAL_LEVELS;
+
+    if (isWin && this.isDaily) {
+      card.add(
+        this._makeModalButton(
+          0,
+          ch / 2 - 142,
+          312,
+          68,
+          'Visit Jewel Village',
+          true,
+          true,
+          () => this.scene.start('VillageScene')
+        )
+      );
+      card.add(this._makeModalButton(-90, ch / 2 - 64, 166, 56, 'Replay', false, true, () => this.resetLevel()));
+      card.add(
+        this._makeModalButton(90, ch / 2 - 64, 166, 56, 'Levels', false, true, () => this.scene.start('MapScene'))
+      );
+    } else if (isWin) {
       card.add(
         this._makeModalButton(
           0,
@@ -3484,9 +3845,31 @@ export class GameScene extends Phaser.Scene {
           }
         )
       );
-      card.add(this._makeModalButton(-90, ch / 2 - 64, 166, 56, 'Replay', false, true, () => this.resetLevel()));
+      if (canBuildVillage) {
+        card.add(this._makeModalButton(-158, ch / 2 - 64, 136, 56, 'Replay', false, true, () => this.resetLevel()));
+        card.add(
+          this._makeModalButton(0, ch / 2 - 64, 152, 56, 'Village ★', false, true, () =>
+            this.scene.start('VillageScene')
+          )
+        );
+        card.add(
+          this._makeModalButton(158, ch / 2 - 64, 136, 56, 'Map', false, true, () => this.scene.start('MapScene'))
+        );
+      } else {
+        card.add(this._makeModalButton(-90, ch / 2 - 64, 166, 56, 'Replay', false, true, () => this.resetLevel()));
+        card.add(
+          this._makeModalButton(90, ch / 2 - 64, 166, 56, 'Map', false, true, () => this.scene.start('MapScene'))
+        );
+      }
+    } else if (this.isDaily) {
+      card.add(this._makeModalButton(0, ch / 2 - 134, 290, 68, 'Try Again', true, false, () => this.resetLevel()));
       card.add(
-        this._makeModalButton(90, ch / 2 - 64, 166, 56, 'Map', false, true, () => this.scene.start('MapScene'))
+        this._makeModalButton(-90, ch / 2 - 60, 166, 54, 'Village', false, false, () =>
+          this.scene.start('VillageScene')
+        )
+      );
+      card.add(
+        this._makeModalButton(90, ch / 2 - 60, 166, 54, 'Levels', false, false, () => this.scene.start('MapScene'))
       );
     } else {
       card.add(this._makeModalButton(0, ch / 2 - 134, 290, 68, 'Try Again', true, false, () => this.resetLevel()));
