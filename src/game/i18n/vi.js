@@ -57,6 +57,10 @@ export default {
     signingIn: 'Đang đăng nhập…',
     playAsGuest: 'Chơi thử (Khách)',
     privacyPolicy: 'Quyền riêng tư',
+    openInPiTitle: 'Mở trong Pi Browser',
+    openInPiBody: 'Mở liên kết này trong Pi Browser để đăng nhập bằng tài khoản Pi.',
+    copyLink: 'Sao chép liên kết',
+    linkCopied: 'Đã sao chép!',
   },
   home: {
     subtitle: 'Ghép ngọc & Phục hồi vương quốc',

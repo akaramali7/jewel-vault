@@ -57,6 +57,10 @@ export default {
     signingIn: 'Signing in…',
     playAsGuest: 'Play as Guest',
     privacyPolicy: 'Privacy Policy',
+    openInPiTitle: 'Open in Pi Browser',
+    openInPiBody: 'Open this link in Pi Browser to sign in with your Pi account.',
+    copyLink: 'Copy link',
+    linkCopied: 'Link copied!',
   },
   home: {
     subtitle: 'Match Gems & Restore Kingdoms',

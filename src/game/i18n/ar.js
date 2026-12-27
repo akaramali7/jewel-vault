@@ -57,6 +57,10 @@ export default {
     signingIn: 'جارٍ الدخول…',
     playAsGuest: 'العب كضيف',
     privacyPolicy: 'سياسة الخصوصية',
+    openInPiTitle: 'افتح في متصفح Pi',
+    openInPiBody: 'افتح هذا الرابط في متصفح Pi لتسجيل الدخول بحساب Pi.',
+    copyLink: 'نسخ الرابط',
+    linkCopied: 'تم نسخ الرابط!',
   },
   home: {
     subtitle: 'طابق الجواهر وأعد بناء الممالك',

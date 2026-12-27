@@ -5,6 +5,18 @@ import { piAuth } from '../core/PiAuth.js';
 import { openPrivacyPolicyModal } from '../ui/PrivacyModal.js';
 import { fitText, t } from '../i18n/index.js';
 
+const PI_APP_DEEP_LINK = 'pi://jewelvault0107.pinet.com';
+const PI_APP_WEB_URL = 'https://jewelvault0107.pinet.com';
+const PI_LAUNCH_TIMEOUT_MS = 2000;
+
+function isPiBrowser() {
+  return (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.userAgent === 'string' &&
+    navigator.userAgent.includes('PiBrowser')
+  );
+}
+
 /**
  * First-launch Welcome screen for Jewel Vault:
  * animated logo, "Sign in with Pi" button, smaller "Play as Guest" link,
@@ -26,6 +38,8 @@ export class WelcomeScene extends Phaser.Scene {
     this.privacyGroup = null;
     this.unsubscribePi = null;
     this.navigated = false;
+    this.piLaunchCleanup = null;
+    this.piBrowserModal = null;
   }
 
   create() {
@@ -64,6 +78,8 @@ export class WelcomeScene extends Phaser.Scene {
     this.scale.on(Phaser.Scale.Events.RESIZE, this._onResize);
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this._cancelPendingPiLaunch();
+      this._closePiBrowserModal(true);
       this.scale.off(Phaser.Scale.Events.RESIZE, this._onResize);
       if (this.unsubscribePi) {
         this.unsubscribePi();
@@ -262,6 +278,10 @@ export class WelcomeScene extends Phaser.Scene {
       this.tweens.add({ targets: this.piButton, scale: 1, duration: 90 });
       this.soundMgr.unlock();
       this.soundMgr.playSelect();
+      if (!isPiBrowser()) {
+        this._openInPiBrowserWithFallback();
+        return;
+      }
       const res = await piAuth.authenticate();
       if (res && res.ok && !this.navigated) {
         this.navigated = true;
@@ -320,10 +340,333 @@ export class WelcomeScene extends Phaser.Scene {
     guestLink.on('pointerup', () => {
       this.soundMgr.unlock();
       this.soundMgr.playSelect();
+      this._cancelPendingPiLaunch();
       if (!this.navigated) {
         this.navigated = true;
         this.scene.start('HomeScene');
       }
+    });
+  }
+
+  _cancelPendingPiLaunch() {
+    if (this.piLaunchCleanup) {
+      this.piLaunchCleanup();
+      this.piLaunchCleanup = null;
+    }
+  }
+
+  _openInPiBrowserWithFallback() {
+    this._cancelPendingPiLaunch();
+
+    let settled = false;
+    let timerId = null;
+
+    const cleanup = () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onLeave);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pagehide', onLeave);
+        window.removeEventListener('blur', onLeave);
+      }
+      if (this.piLaunchCleanup === cleanup) {
+        this.piLaunchCleanup = null;
+      }
+    };
+
+    const onLeave = (event) => {
+      if (event && event.type === 'visibilitychange' && typeof document !== 'undefined' && !document.hidden) {
+        return;
+      }
+      settled = true;
+      cleanup();
+    };
+
+    this.piLaunchCleanup = cleanup;
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onLeave);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', onLeave);
+      window.addEventListener('blur', onLeave);
+    }
+
+    timerId = window.setTimeout(() => {
+      cleanup();
+      if (settled || this.navigated) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (!this.sys || !this.sys.settings || this.sys.settings.status >= Phaser.Scenes.SHUTDOWN) {
+        return;
+      }
+      this._openPiBrowserModal();
+    }, PI_LAUNCH_TIMEOUT_MS);
+
+    try {
+      window.location.href = PI_APP_DEEP_LINK;
+    } catch {
+      // If navigation is blocked, the 2-second fallback timer will show the popup.
+    }
+  }
+
+  async _copyWebLink() {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(PI_APP_WEB_URL);
+        return true;
+      }
+    } catch {
+      // Fall through to legacy execCommand copy fallback.
+    }
+
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = PI_APP_WEB_URL;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.left = '-9999px';
+      textarea.style.top = '0';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      const copied = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      return Boolean(copied);
+    } catch {
+      return false;
+    }
+  }
+
+  _closePiBrowserModal(immediate = false) {
+    if (!this.piBrowserModal) return;
+    const { container, card, onResize } = this.piBrowserModal;
+    this.piBrowserModal = null;
+    if (onResize && this.scale) {
+      this.scale.off(Phaser.Scale.Events.RESIZE, onResize);
+    }
+    if (!container || !container.scene) return;
+    if (immediate) {
+      container.destroy(true);
+      return;
+    }
+    this.tweens.add({
+      targets: card,
+      scale: 0.84 * (card.getData('targetScale') || 1),
+      alpha: 0,
+      duration: 140,
+      ease: 'Back.easeIn',
+      onComplete: () => {
+        if (container.scene) container.destroy(true);
+      },
+    });
+  }
+
+  _openPiBrowserModal() {
+    if (this.piBrowserModal) return;
+
+    const container = this.add.container(0, 0).setDepth(120);
+    const dim = this.add.graphics();
+    const dimHit = this.add.rectangle(0, 0, VIEWPORT.width, VIEWPORT.height, 0x000000, 0.001).setInteractive();
+    container.add(dim);
+    container.add(dimHit);
+
+    const card = this.add.container(VIEWPORT.centerX, VIEWPORT.centerY);
+    container.add(card);
+
+    const cw = 540;
+    const ch = 430;
+
+    const onResize = () => {
+      if (!container.scene) return;
+      const w = Math.max(VIEWPORT.width, this.scale?.width || 0);
+      const h = Math.max(VIEWPORT.height, this.scale?.height || 0);
+      dim.clear();
+      dim.fillStyle(0x0b0612, 0.68);
+      dim.fillRect(0, 0, w, h);
+      dimHit.setPosition(w / 2, h / 2).setSize(w, h);
+      card.setPosition(Math.round(w / 2), Math.round(h / 2));
+      const fit = Math.min(1, (w - 44) / cw, (h - 80) / ch);
+      card.setData('targetScale', fit);
+      card.setScale(fit);
+    };
+    onResize();
+    this.scale.on(Phaser.Scale.Events.RESIZE, onResize);
+
+    // Outer wood frame & inner parchment plate matching existing game modals.
+    const frame = this.add.graphics();
+    frame.fillStyle(0x140a03, 0.56);
+    frame.fillRoundedRect(-cw / 2 + 5, -ch / 2 + 12, cw, ch, 30);
+    frame.fillStyle(0x4b2810, 1);
+    frame.fillRoundedRect(-cw / 2 - 4, -ch / 2 - 4, cw + 8, ch + 8, 32);
+    frame.fillStyle(0x9a6131, 1);
+    frame.fillRoundedRect(-cw / 2, -ch / 2, cw, ch, 28);
+    frame.lineStyle(4, 0xffdfad, 0.68);
+    frame.strokeRoundedRect(-cw / 2 + 4, -ch / 2 + 4, cw - 8, ch - 8, 25);
+    card.add(frame);
+
+    const pad = 18;
+    const plate = this.add.graphics();
+    plate.fillStyle(0x5a3115, 1);
+    plate.fillRoundedRect(-cw / 2 + pad - 2, -ch / 2 + pad - 2, cw - pad * 2 + 4, ch - pad * 2 + 4, 20);
+    plate.fillStyle(0xfbf1dc, 1);
+    plate.fillRoundedRect(-cw / 2 + pad, -ch / 2 + pad, cw - pad * 2, ch - pad * 2, 18);
+    card.add(plate);
+
+    // Pi emblem badge at top
+    const badgeY = -ch / 2 + 78;
+    const badge = this.add.graphics();
+    badge.fillStyle(0x4a1d73, 1);
+    badge.fillCircle(0, badgeY + 4, 40);
+    badge.fillStyle(0x6d2ea6, 1);
+    badge.fillCircle(0, badgeY, 40);
+    badge.lineStyle(4, 0xf2c94c, 0.96);
+    badge.strokeCircle(0, badgeY, 39);
+    card.add(badge);
+
+    card.add(
+      this.add
+        .text(0, badgeY - 2, 'π', {
+          fontFamily: 'Georgia, serif',
+          fontSize: '46px',
+          fontStyle: '700',
+          color: '#fff2b2',
+        })
+        .setOrigin(0.5)
+    );
+
+    const titleText = this.add
+      .text(0, -ch / 2 + 148, t('welcome.openInPiTitle'), {
+        fontFamily: FONTS.display,
+        fontSize: '36px',
+        fontStyle: '700',
+        color: '#4c1e78',
+      })
+      .setOrigin(0.5);
+    fitText(titleText, cw - 72, 22);
+    card.add(titleText);
+
+    const bodyText = this.add
+      .text(0, -ch / 2 + 206, t('welcome.openInPiBody'), {
+        fontFamily: FONTS.ui,
+        fontSize: '19px',
+        fontStyle: '700',
+        color: '#5a3a1e',
+        align: 'center',
+        lineSpacing: 5,
+        wordWrap: { width: cw - 76 },
+      })
+      .setOrigin(0.5);
+    card.add(bodyText);
+
+    // URL display box
+    const urlBoxY = -ch / 2 + 276;
+    const urlBoxW = cw - 72;
+    const urlBoxH = 54;
+    const ub = this.add.graphics();
+    ub.fillStyle(0x47260e, 1);
+    ub.fillRoundedRect(-urlBoxW / 2 - 2, urlBoxY - urlBoxH / 2 - 2, urlBoxW + 4, urlBoxH + 4, 15);
+    ub.fillStyle(0xf2e0be, 1);
+    ub.fillRoundedRect(-urlBoxW / 2, urlBoxY - urlBoxH / 2, urlBoxW, urlBoxH, 13);
+    ub.lineStyle(2, 0xd4b583, 0.9);
+    ub.strokeRoundedRect(-urlBoxW / 2 + 1, urlBoxY - urlBoxH / 2 + 1, urlBoxW - 2, urlBoxH - 2, 12);
+    card.add(ub);
+
+    const urlText = this.add
+      .text(0, urlBoxY, PI_APP_WEB_URL, {
+        fontFamily: FONTS.ui,
+        fontSize: '18px',
+        fontStyle: '800',
+        color: '#3c210e',
+      })
+      .setOrigin(0.5);
+    fitText(urlText, urlBoxW - 28, 12);
+    card.add(urlText);
+
+    const makeBtn = (bx, by, bw, bh, label, isPrimary, handleClick) => {
+      const b = this.add.container(bx, by);
+      const g = this.add.graphics();
+      const topCol = isPrimary ? 0x7c3eb5 : 0xa36c38;
+      const botCol = isPrimary ? 0x4c1e78 : 0x70431d;
+      const rimCol = isPrimary ? 0x2c1045 : 0x3b1f0b;
+      const borderCol = isPrimary ? 0xf2c94c : 0xfbe5b6;
+      g.fillStyle(rimCol, 1);
+      g.fillRoundedRect(-bw / 2, -bh / 2 + 5, bw, bh, 18);
+      g.fillGradientStyle(topCol, topCol, botCol, botCol, 1);
+      g.fillRoundedRect(-bw / 2, -bh / 2, bw, bh, 18);
+      g.fillStyle(0xffffff, 0.22);
+      g.fillRoundedRect(-bw / 2 + 10, -bh / 2 + 6, bw - 20, 16, 8);
+      g.lineStyle(2.5, borderCol, 0.9);
+      g.strokeRoundedRect(-bw / 2 + 2, -bh / 2 + 2, bw - 4, bh - 4, 16);
+      b.add(g);
+
+      const txt = this.add
+        .text(0, -1, label, {
+          fontFamily: FONTS.ui,
+          fontSize: '21px',
+          fontStyle: '800',
+          color: '#fff9eb',
+          stroke: isPrimary ? '#2c1045' : '#3b1f0b',
+          strokeThickness: 4,
+        })
+        .setOrigin(0.5);
+      fitText(txt, bw - 28, 13);
+      b.add(txt);
+
+      const btnHit = this.add
+        .rectangle(0, 0, bw + 6, bh + 6, 0x000000, 0.001)
+        .setInteractive({ useHandCursor: true });
+      btnHit.on('pointerdown', () => this.tweens.add({ targets: b, scale: 0.94, duration: 70 }));
+      btnHit.on('pointerout', () => this.tweens.add({ targets: b, scale: 1, duration: 85 }));
+      btnHit.on('pointerup', () => {
+        this.tweens.add({ targets: b, scale: 1, duration: 85 });
+        this.soundMgr.unlock();
+        this.soundMgr.playSelect();
+        handleClick(txt);
+      });
+      b.add(btnHit);
+      card.add(b);
+      return { btn: b, txt };
+    };
+
+    const btnY = ch / 2 - 66;
+    const copyBtn = makeBtn(-110, btnY, 214, 62, t('welcome.copyLink'), true, async (txt) => {
+      const ok = await this._copyWebLink();
+      if (ok && txt.scene) {
+        txt.setText(t('welcome.linkCopied'));
+        fitText(txt, 186, 13);
+        this.time.delayedCall(1800, () => {
+          if (txt.scene) {
+            txt.setText(t('welcome.copyLink'));
+            fitText(txt, 186, 13);
+          }
+        });
+      }
+    });
+    makeBtn(116, btnY, 198, 62, t('common.close'), false, () => {
+      this._closePiBrowserModal();
+    });
+
+    dimHit.on('pointerup', () => {
+      this.soundMgr.unlock();
+      this.soundMgr.playSelect();
+      this._closePiBrowserModal();
+    });
+
+    this.piBrowserModal = { container, card, onResize, copyBtn };
+
+    const targetScale = card.getData('targetScale') || 1;
+    card.setScale(targetScale * 0.84).setAlpha(0);
+    this.tweens.add({
+      targets: card,
+      scale: targetScale,
+      alpha: 1,
+      duration: 210,
+      ease: 'Back.easeOut',
     });
   }
 

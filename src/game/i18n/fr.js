@@ -57,6 +57,10 @@ export default {
     signingIn: 'Connexion…',
     playAsGuest: 'Jouer en invité',
     privacyPolicy: 'Confidentialité',
+    openInPiTitle: 'Ouvrir dans Pi Browser',
+    openInPiBody: 'Ouvrez ce lien dans Pi Browser pour vous connecter avec Pi.',
+    copyLink: 'Copier le lien',
+    linkCopied: 'Lien copié !',
   },
   home: {
     subtitle: 'Associez des gemmes et rebâtissez',

@@ -57,6 +57,10 @@ export default {
     signingIn: '登录中…',
     playAsGuest: '游客试玩',
     privacyPolicy: '隐私政策',
+    openInPiTitle: '在 Pi 浏览器中打开',
+    openInPiBody: '请在 Pi 浏览器中打开此链接以使用 Pi 账号登录。',
+    copyLink: '复制链接',
+    linkCopied: '已复制链接！',
   },
   home: {
     subtitle: '消除宝石 · 重建王国',
