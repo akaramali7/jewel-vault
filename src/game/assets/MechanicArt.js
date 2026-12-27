@@ -820,6 +820,207 @@ export function generateMechanicTextures(scene) {
     }, '#ff9ebb');
   });
 
+  // 14b. Booster Icon: Line Laser (cyan prism jewel with glowing dual beam arrows)
+  reg(scene, ASSET_KEYS.boosterLineLaser, 96, 96, (ctx) => {
+    ctx.save();
+    ctx.translate(48, 48);
+
+    // Outer beam glow
+    const glow = ctx.createRadialGradient(0, 0, 6, 0, 0, 44);
+    glow.addColorStop(0, 'rgba(130, 240, 255, 0.85)');
+    glow.addColorStop(0.6, 'rgba(30, 175, 255, 0.25)');
+    glow.addColorStop(1, 'rgba(30, 175, 255, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, 44, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Horizontal double laser arrows
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const drawBeam = (dir) => {
+      ctx.strokeStyle = '#1b2b4a';
+      ctx.lineWidth = 11;
+      ctx.beginPath();
+      ctx.moveTo(dir * 12, 0);
+      ctx.lineTo(dir * 38, 0);
+      ctx.moveTo(dir * 27, -11);
+      ctx.lineTo(dir * 40, 0);
+      ctx.lineTo(dir * 27, 11);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#9cf5ff';
+      ctx.lineWidth = 5.5;
+      ctx.stroke();
+    };
+    drawBeam(-1);
+    drawBeam(1);
+
+    // Central faceted diamond crystal
+    ctx.beginPath();
+    ctx.moveTo(0, -24);
+    ctx.lineTo(20, 0);
+    ctx.lineTo(0, 24);
+    ctx.lineTo(-20, 0);
+    ctx.closePath();
+    const cg = ctx.createLinearGradient(-16, -22, 16, 22);
+    cg.addColorStop(0, '#e3fbff');
+    cg.addColorStop(0.42, '#2bc4ff');
+    cg.addColorStop(1, '#0d53c2');
+    ctx.fillStyle = cg;
+    ctx.fill();
+    ctx.strokeStyle = '#142a4a';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    // Inner bright star gleam
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.beginPath();
+    ctx.moveTo(-4, -14);
+    ctx.lineTo(4, -4);
+    ctx.lineTo(-6, -2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  });
+
+  // 14c. Booster Icon: Area Bomb (golden-banded jewel bomb with sparkling fuse)
+  reg(scene, ASSET_KEYS.boosterBomb, 96, 96, (ctx) => {
+    ctx.save();
+    ctx.translate(48, 52);
+
+    // Warm explosion glow behind
+    const glow = ctx.createRadialGradient(0, 0, 8, 0, 0, 42);
+    glow.addColorStop(0, 'rgba(255, 210, 100, 0.7)');
+    glow.addColorStop(1, 'rgba(255, 110, 20, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, 42, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Curved fuse
+    ctx.strokeStyle = '#4a280e';
+    ctx.lineWidth = 6.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(4, -24);
+    ctx.quadraticCurveTo(10, -37, 22, -33);
+    ctx.stroke();
+    ctx.strokeStyle = '#d9b574';
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+
+    // Spark at fuse tip
+    ctx.fillStyle = '#fff59c';
+    ctx.beginPath();
+    for (let i = 0; i < 8; i += 1) {
+      const a = (i * Math.PI) / 4;
+      const r = i % 2 === 0 ? 11 : 4;
+      if (i === 0) ctx.moveTo(22 + Math.cos(a) * r, -33 + Math.sin(a) * r);
+      else ctx.lineTo(22 + Math.cos(a) * r, -33 + Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // Collar cap
+    drawRoundedRect(ctx, -10, -29, 20, 11, 4);
+    ctx.fillStyle = '#f2c14e';
+    ctx.fill();
+    ctx.strokeStyle = '#3c1f08';
+    ctx.lineWidth = 3.5;
+    ctx.stroke();
+
+    // Glossy sphere body
+    const bg = ctx.createRadialGradient(-9, -10, 4, 0, 0, 27);
+    bg.addColorStop(0, '#ff8e53');
+    bg.addColorStop(0.45, '#d62839');
+    bg.addColorStop(1, '#580c24');
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.arc(0, 0, 25, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#2d0814';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    // Gold equatorial band
+    ctx.strokeStyle = '#ffe078';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(0, 2, 23, 0.15, Math.PI - 0.15);
+    ctx.stroke();
+
+    // Specular highlight
+    ctx.fillStyle = 'rgba(255,255,255,0.68)';
+    ctx.beginPath();
+    ctx.ellipse(-9, -10, 7, 4, -0.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  });
+
+  // 14d. Shop Icon: Royal Market Awning / Gold Coin Pouch
+  reg(scene, ASSET_KEYS.iconShop, 96, 96, (ctx) => {
+    ctx.save();
+    ctx.translate(48, 48);
+
+    // Base shop body
+    drawRoundedRect(ctx, -30, -8, 60, 38, 7);
+    const bodyG = ctx.createLinearGradient(0, -8, 0, 30);
+    bodyG.addColorStop(0, '#f5deb3');
+    bodyG.addColorStop(1, '#d1a366');
+    ctx.fillStyle = bodyG;
+    ctx.fill();
+    ctx.strokeStyle = '#47250b';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    // Arched door / window
+    drawRoundedRect(ctx, -10, 4, 20, 26, 6);
+    ctx.fillStyle = '#6f3c16';
+    ctx.fill();
+    ctx.strokeStyle = '#ffe08a';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Ruby diamond sign above door
+    ctx.fillStyle = '#ff4b72';
+    ctx.beginPath();
+    ctx.moveTo(0, 10);
+    ctx.lineTo(6, 17);
+    ctx.lineTo(0, 24);
+    ctx.lineTo(-6, 17);
+    ctx.closePath();
+    ctx.fill();
+
+    // Striped red & cream market awning
+    const stripes = 5;
+    const sw = 72 / stripes;
+    for (let i = 0; i < stripes; i += 1) {
+      const sx = -36 + i * sw;
+      ctx.fillStyle = i % 2 === 0 ? '#d93838' : '#fff7e6';
+      ctx.beginPath();
+      ctx.moveTo(sx + (i === 0 ? 6 : 0), -26);
+      ctx.lineTo(sx + sw - (i === stripes - 1 ? 6 : 0), -26);
+      ctx.lineTo(sx + sw, -8);
+      ctx.arc(sx + sw / 2, -8, sw / 2, 0, Math.PI);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#47250b';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+
+    // Gold top trim
+    drawRoundedRect(ctx, -32, -31, 64, 9, 4);
+    ctx.fillStyle = '#ffd55c';
+    ctx.fill();
+    ctx.strokeStyle = '#47250b';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.restore();
+  });
+
   // 15. Lives Heart Icon (glossy ruby heart with dark crimson rim & specular highlight)
   reg(scene, ASSET_KEYS.heart, 96, 96, (ctx) => {
     const drawHeartPath = () => {

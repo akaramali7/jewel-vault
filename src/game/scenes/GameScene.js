@@ -13,13 +13,14 @@ import {
   VIEWPORT,
 } from '../config/gameConfig.js';
 import { getLevelConfig, TOTAL_LEVELS } from '../config/levels.js';
+import { MAX_START_BOOSTERS, START_BOOSTER_KEYS } from '../config/shopConfig.js';
 import {
   buildDailyChallengeConfig,
   getLocalDateKey,
   getStreakRewardForDay,
   getYesterdayDateKey,
 } from '../config/dailyConfig.js';
-import { getNextAffordableBuilding } from '../config/villageConfig.js';
+import { getNextAffordableBuilding, VILLAGES } from '../config/villageConfig.js';
 import { CELL_TYPES, MatchEngine } from '../core/MatchEngine.js';
 import { progressStore } from '../core/ProgressStore.js';
 import { piAuth } from '../core/PiAuth.js';
@@ -36,6 +37,7 @@ import {
   fitText,
   getBombLabel,
   getBoosterLabel,
+  getBuildingField,
   getChapterBadge,
   getChapterTitle,
   t,
@@ -106,6 +108,9 @@ export class GameScene extends Phaser.Scene {
     this.goalWidgets = [];
     this.scoreText = null;
     this.movesText = null;
+    this.movesAlertRing = null;
+    this.movesAlertTween = null;
+    this.movesPulseTween = null;
     this.levelTitleText = null;
     this.swipeHintText = null;
     this.muteBtn = null;
@@ -114,6 +119,7 @@ export class GameScene extends Phaser.Scene {
     this.lifeChargedThisRun = false;
     this.toastText = null;
     this.screenFlash = null;
+    this.boardDimmer = null;
     // Boosters
     this.activeBooster = null;
     this.boosterWidgets = {};
@@ -133,11 +139,14 @@ export class GameScene extends Phaser.Scene {
     this.lastMoveBonus = 0;
     this.lastUnusedMoves = 0;
     this.twinkleEvent = null;
+    this.lastIceShatterMs = 0;
+    this.lastChestCrackMs = 0;
     // Object pools for stable 60fps VFX
     this.sparklePool = [];
     this.glowPool = [];
     this.ringPool = [];
     this.shardPool = [];
+    this.scoreTextPool = [];
     // Active special-gem ambient FX (sprite -> fx bundle)
     this.specialFxMap = new Map();
     this.preLevelModal = null;
@@ -555,6 +564,13 @@ export class GameScene extends Phaser.Scene {
     movesWell.strokeRoundedRect(dialX + 6, dialY + 6, dialW - 12, dialH - 12, 11);
     this.topHudGroup.add(movesWell);
 
+    this.movesAlertRing = this.add.graphics().setAlpha(0);
+    this.movesAlertRing.lineStyle(5, 0xff4d3b, 0.95);
+    this.movesAlertRing.strokeRoundedRect(dialX - 2, dialY - 2, dialW + 4, dialH + 4, 18);
+    this.movesAlertRing.lineStyle(2, 0xffd27a, 0.92);
+    this.movesAlertRing.strokeRoundedRect(dialX + 2, dialY + 2, dialW - 4, dialH - 4, 15);
+    this.topHudGroup.add(this.movesAlertRing);
+
     this.movesDialLabel = this.add
       .text(dialX + dialW / 2, dialY + 26, t('common.moves'), {
         fontFamily: FONTS.ui,
@@ -848,6 +864,10 @@ export class GameScene extends Phaser.Scene {
     this.selectionRing.fillRoundedRect(-36, -36, 72, 72, 16);
     this.selectionRing.strokeRoundedRect(-36, -36, 72, 72, 16);
 
+    this.boardDimmer = this.add
+      .rectangle(VIEWPORT.centerX, VIEWPORT.centerY, VIEWPORT.width, VIEWPORT.height, 0x090b22, 1)
+      .setAlpha(0)
+      .setDepth(19);
     this.fxContainer = this.add.container(0, 0).setDepth(20);
     this.screenFlash = this.add
       .rectangle(VIEWPORT.centerX, VIEWPORT.centerY, VIEWPORT.width, VIEWPORT.height, 0xfff9db, 0)
@@ -1100,6 +1120,10 @@ export class GameScene extends Phaser.Scene {
 
     this._buildAmbientMotes();
 
+    if (this.boardDimmer) {
+      this.boardDimmer.setPosition(cx, cy);
+      this.boardDimmer.setSize(w, h);
+    }
     if (this.screenFlash) {
       this.screenFlash.setPosition(cx, cy);
       this.screenFlash.setSize(w, h);
@@ -1367,10 +1391,25 @@ export class GameScene extends Phaser.Scene {
 
   _showPreLevelGoalsPopup() {
     this.state = STATE.PRE_LEVEL;
-    const onStart = () => {
+    const onStart = (selectedBoosters = []) => {
       this.preLevelModal = null;
       this._onPreLevelStart = null;
       this.state = STATE.IDLE;
+
+      // Deduct chosen start boosters ONLY when the level actually starts.
+      const uniquePicked = Array.isArray(selectedBoosters)
+        ? Array.from(new Set(selectedBoosters)).filter((k) => START_BOOSTER_KEYS.includes(k)).slice(0, MAX_START_BOOSTERS)
+        : [];
+      const toPlace = [];
+      uniquePicked.forEach((bKey) => {
+        if (progressStore.getBoosterCount(bKey) > 0 && progressStore.consumeBooster(bKey)) {
+          toPlace.push(bKey);
+        }
+      });
+      if (toPlace.length > 0) {
+        this._placeStartBoostersOnBoard(toPlace);
+      }
+
       if (this.level && this.level.isTimed) {
         this._startDailyTimer();
       }
@@ -1390,6 +1429,82 @@ export class GameScene extends Phaser.Scene {
         this.scene.start(this.returnScene || 'MapScene');
       }
     );
+  }
+
+  _placeStartBoostersOnBoard(boosterKeys) {
+    if (!Array.isArray(boosterKeys) || boosterKeys.length === 0 || !this.engine) return;
+    const candidates = [];
+    for (let r = 0; r < this.level.rows; r += 1) {
+      for (let c = 0; c < this.level.cols; c += 1) {
+        if (
+          this.engine.isActive(r, c) &&
+          this.engine.isMatchable(r, c) &&
+          this.engine.locks[r][c] === 0 &&
+          this.engine.getSpecial(r, c) === SPECIAL_TYPES.NONE &&
+          this.sprites[r][c]
+        ) {
+          candidates.push({ row: r, col: c });
+        }
+      }
+    }
+    if (candidates.length === 0) return;
+
+    // Fisher-Yates shuffle
+    for (let i = candidates.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = candidates[i];
+      candidates[i] = candidates[j];
+      candidates[j] = tmp;
+    }
+
+    let placed = 0;
+    for (let i = 0; i < boosterKeys.length && i < candidates.length; i += 1) {
+      const key = boosterKeys[i];
+      const { row, col } = candidates[i];
+      const oldSprite = this.sprites[row][col];
+      if (!oldSprite) continue;
+
+      if (key === BOOSTER_TYPES.LINE_LASER) {
+        this.engine.specials[row][col] = Math.random() < 0.5 ? SPECIAL_TYPES.LINE_H : SPECIAL_TYPES.LINE_V;
+      } else if (key === BOOSTER_TYPES.BOMB) {
+        this.engine.specials[row][col] = SPECIAL_TYPES.AREA;
+      } else if (key === BOOSTER_TYPES.COLOR_ORB) {
+        this.engine.grid[row][col] = CELL_TYPES.COLOR_BOMB;
+        this.engine.specials[row][col] = SPECIAL_TYPES.NONE;
+      } else {
+        continue;
+      }
+
+      const target = this._cellCenter(row, col);
+      this._detachSpecialFx(oldSprite);
+      this.tweens.killTweensOf(oldSprite);
+      oldSprite.destroy();
+
+      const nextVal = this.engine.grid[row][col];
+      const nextSprite = this._createCellSprite(nextVal, row, col, target.x, target.y);
+      this.sprites[row][col] = nextSprite;
+      if (nextSprite) {
+        const finalScale = nextSprite.getData('baseScale');
+        nextSprite.setScale(finalScale * 0.2).setAlpha(0);
+        this.tweens.add({
+          targets: nextSprite,
+          scale: finalScale,
+          alpha: 1,
+          duration: 320,
+          delay: i * 90,
+          ease: 'Back.easeOut',
+        });
+      }
+
+      this._spawnRing(target.x, target.y, 0xffe46b, 1.55);
+      this._spawnColorBurst(target.x, target.y, 0xffe680);
+      placed += 1;
+    }
+
+    if (placed > 0) {
+      this.soundMgr.playBonusTick(4);
+      this._showToast(t('shop.startReadyToast'));
+    }
   }
 
   _startDailyTimer() {
@@ -1704,6 +1819,7 @@ export class GameScene extends Phaser.Scene {
     this.glowPool = [];
     this.ringPool = [];
     this.shardPool = [];
+    this.scoreTextPool = [];
 
     const makePoolItem = (key, pool) => {
       const img = this.add.image(-100, -100, key).setVisible(false).setActive(false);
@@ -1712,10 +1828,27 @@ export class GameScene extends Phaser.Scene {
       return img;
     };
 
-    for (let i = 0; i < 84; i += 1) makePoolItem(ASSET_KEYS.sparkle, this.sparklePool);
-    for (let i = 0; i < 28; i += 1) makePoolItem(ASSET_KEYS.glow, this.glowPool);
-    for (let i = 0; i < 12; i += 1) makePoolItem(ASSET_KEYS.ring, this.ringPool);
-    for (let i = 0; i < 42; i += 1) makePoolItem(ASSET_KEYS.shard, this.shardPool);
+    for (let i = 0; i < 96; i += 1) makePoolItem(ASSET_KEYS.sparkle, this.sparklePool);
+    for (let i = 0; i < 36; i += 1) makePoolItem(ASSET_KEYS.glow, this.glowPool);
+    for (let i = 0; i < 16; i += 1) makePoolItem(ASSET_KEYS.ring, this.ringPool);
+    for (let i = 0; i < 72; i += 1) makePoolItem(ASSET_KEYS.shard, this.shardPool);
+
+    for (let i = 0; i < 40; i += 1) {
+      const txt = this.add
+        .text(-100, -100, '', {
+          fontFamily: FONTS.ui,
+          fontSize: '26px',
+          fontStyle: '800',
+          color: '#fffef2',
+          stroke: '#3a1d0a',
+          strokeThickness: 5,
+        })
+        .setOrigin(0.5)
+        .setVisible(false)
+        .setActive(false);
+      this.fxContainer.add(txt);
+      this.scoreTextPool.push(txt);
+    }
   }
 
   _acquireFromPool(pool, key) {
@@ -1804,13 +1937,50 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    if (animate) {
-      this.tweens.add({
+    const isLowMoves = !(this.level && this.level.isTimed) && this.movesLeft > 0 && this.movesLeft <= 3;
+
+    if (this.movesAlertTween) {
+      this.movesAlertTween.stop();
+      this.movesAlertTween = null;
+    }
+    if (this.movesPulseTween) {
+      this.movesPulseTween.stop();
+      this.movesPulseTween = null;
+      this.movesText.setScale(1);
+    }
+
+    if (isLowMoves) {
+      if (this.movesAlertRing) {
+        this.movesAlertRing.setAlpha(0.28);
+        this.movesAlertTween = this.tweens.add({
+          targets: this.movesAlertRing,
+          alpha: { from: 0.25, to: 1 },
+          duration: 460,
+          yoyo: true,
+          repeat: -1,
+          ease: 'Sine.easeInOut',
+        });
+      }
+      this.movesPulseTween = this.tweens.add({
         targets: this.movesText,
-        scale: { from: 1.24, to: 1 },
-        duration: 180,
-        ease: 'Back.easeOut',
+        scale: { from: 1, to: 1.15 },
+        duration: 460,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
       });
+    } else {
+      if (this.movesAlertRing) {
+        this.movesAlertRing.setAlpha(0);
+      }
+      if (animate) {
+        this.tweens.add({
+          targets: this.movesText,
+          scale: { from: 1.24, to: 1 },
+          duration: 180,
+          ease: 'Back.easeOut',
+        });
+      }
     }
   }
 
@@ -1912,8 +2082,11 @@ export class GameScene extends Phaser.Scene {
       this._handleRestartRequest();
     });
     this.input.keyboard.on('keydown-ENTER', () => {
+      if (this.__shopModal && this.__shopModal.active) return;
       if (this.state === STATE.PRE_LEVEL && this._onPreLevelStart) {
-        this._onPreLevelStart();
+        const picked = this.preLevelModal?.getSelectedStartBoosters?.() || [];
+        if (this.preLevelModal) this.preLevelModal.destroy();
+        this._onPreLevelStart(picked);
         return;
       }
       if (this.state === STATE.WIN) {
@@ -1929,8 +2102,11 @@ export class GameScene extends Phaser.Scene {
       }
     });
     this.input.keyboard.on('keydown-SPACE', () => {
+      if (this.__shopModal && this.__shopModal.active) return;
       if (this.state === STATE.PRE_LEVEL && this._onPreLevelStart) {
-        this._onPreLevelStart();
+        const picked = this.preLevelModal?.getSelectedStartBoosters?.() || [];
+        if (this.preLevelModal) this.preLevelModal.destroy();
+        this._onPreLevelStart(picked);
         return;
       }
       if (this.state === STATE.WIN || this.state === STATE.LOSE) {
@@ -2350,25 +2526,27 @@ export class GameScene extends Phaser.Scene {
     let bonusScore = 240;
 
     if (spA === SPECIAL_TYPES.COLOR && spB === SPECIAL_TYPES.COLOR) {
-      // VAULT WIPE: massive expanding rainbow shockwave rings sweeping radially across the board
+      // VAULT WIPE: dramatic dim + rotating sunburst rays + expanding rainbow rings + huge shard burst
       label = 'VAULT WIPE!';
       bonusScore = 800;
       this.soundMgr.playVaultWipe();
-      this._triggerScreenFlash(0xfff9cc, 0.58, 420);
-      this.cameras.main.shake(320, 0.012);
+      this._dimBoardForSpecial(440, 0.66, 0x0a0720);
+      this._spawnLightRays(center.x, center.y, 0xffe873, 14, 420, 560);
+      this._triggerScreenFlash(0xfff9cc, 0.62, 440);
+      this.cameras.main.shake(340, 0.013);
 
       const rainbow = [0xff4d7a, 0xffd43b, 0x3ce688, 0x3cc8ff, 0xd46bff];
       for (let i = 0; i < 3; i += 1) {
         this.time.delayedCall(i * 65, () => {
-          this._spawnRing(center.x, center.y, rainbow[(i * 2) % rainbow.length], 4.6 + i * 1.15);
+          this._spawnRing(center.x, center.y, rainbow[(i * 2) % rainbow.length], 4.8 + i * 1.2);
         });
       }
-      this._spawnShardBurst(center.x, center.y, 0xffe45c, 18, 220);
+      this._spawnShardBurst(center.x, center.y, 0xffe45c, 26, 260);
 
       for (let r = 0; r < this.level.rows; r += 1) {
         for (let c = 0; c < this.level.cols; c += 1) {
           const dist = Math.hypot(r - anchor.row, c - anchor.col);
-          addCell(r, c, Math.min(260, Math.round(dist * 34)));
+          addCell(r, c, Math.min(280, Math.round(dist * 36)));
         }
       }
     } else if (spA === SPECIAL_TYPES.COLOR || spB === SPECIAL_TYPES.COLOR) {
@@ -2382,8 +2560,10 @@ export class GameScene extends Phaser.Scene {
       const spec = JEWEL_TYPES[targetColor] || JEWEL_TYPES[0];
 
       this.soundMgr.playColorZap();
-      this._triggerScreenFlash(spec.lightHex, 0.36, 260);
-      this.cameras.main.shake(190, 0.008);
+      this._dimBoardForSpecial(420, 0.62, 0x070a24);
+      this._spawnLightRays(center.x, center.y, spec.lightHex, 12, 300, 480);
+      this._triggerScreenFlash(spec.lightHex, 0.32, 260);
+      this.cameras.main.shake(210, 0.0085);
 
       const matches = [];
       for (let r = 0; r < this.level.rows; r += 1) {
@@ -2599,18 +2779,19 @@ export class GameScene extends Phaser.Scene {
           const bombSp = this.sprites[b.row]?.[b.col] || null;
           this.time.delayedCall(baseDelay, () => {
             this.soundMgr.playAreaCharge();
-            this._spawnChargeHalo(center.x, center.y, 0xffb84d, chargeMs, 1.25);
+            this._spawnChargeHalo(center.x, center.y, 0xffb84d, chargeMs, 1.35);
             if (bombSp && bombSp.active && bombSp.scene) {
               const bs = bombSp.getData('baseScale') || JEWEL_BASE_SCALE;
-              this.tweens.add({ targets: bombSp, scale: bs * 1.3, duration: chargeMs, ease: 'Quad.easeIn' });
+              this.tweens.add({ targets: bombSp, scale: bs * 1.34, duration: chargeMs, ease: 'Quad.easeIn' });
             }
           });
         }
         this.time.delayedCall(boomAt, () => {
           this.soundMgr.playAreaBoom(false);
-          this._spawnRing(center.x, center.y, 0xffd43b, 2.7);
-          this._spawnShardBurst(center.x, center.y, spec.particleHex || 0xffc84d, 11, 145);
-          this.cameras.main.shake(155, 0.0068);
+          this._spawnRing(center.x, center.y, 0xffd43b, 2.9);
+          this._spawnLightRays(center.x, center.y, 0xffc84d, 10, 185, 340);
+          this._spawnShardBurst(center.x, center.y, spec.particleHex || 0xffc84d, 16, 175);
+          this.cameras.main.shake(165, 0.0074);
         });
         for (let dr = -1; dr <= 1; dr += 1) {
           for (let dc = -1; dc <= 1; dc += 1) {
@@ -2621,7 +2802,9 @@ export class GameScene extends Phaser.Scene {
         label = 'Color Zap!';
         this.time.delayedCall(baseDelay, () => {
           this.soundMgr.playColorZap();
-          this.cameras.main.shake(155, 0.0065);
+          this._dimBoardForSpecial(380, 0.6, 0x070a24);
+          this._spawnLightRays(center.x, center.y, 0xfff08a, 12, 260, 420);
+          this.cameras.main.shake(165, 0.007);
         });
         const targetColor = this._mostAbundantColor();
         const tSpec = JEWEL_TYPES[targetColor] || JEWEL_TYPES[0];
@@ -2630,8 +2813,8 @@ export class GameScene extends Phaser.Scene {
           for (let c = 0; c < this.level.cols; c += 1) {
             if (this.engine.isMatchable(r, c) && this.engine.grid[r][c] === targetColor) {
               const tc = this._cellCenter(r, c);
-              const zapAt = baseDelay + Math.min(120, hitIdx * 14);
-              const popAt = baseDelay + Math.min(250, 90 + hitIdx * 18);
+              const zapAt = baseDelay + Math.min(130, hitIdx * 16);
+              const popAt = baseDelay + Math.min(280, 115 + hitIdx * 18);
               const idxCopy = hitIdx;
               this.time.delayedCall(zapAt, () => {
                 this._spawnLightningBolt(center.x, center.y, tc.x, tc.y, tSpec.lightHex);
@@ -2697,7 +2880,7 @@ export class GameScene extends Phaser.Scene {
         extraTiles += 1;
       }
 
-      // Break Ice layer (thin frost or double ice)
+      // Break Ice layer (thin frost or double ice) with shattering crystal shards
       if (this.engine.ice[row][col] > 0) {
         this.engine.ice[row][col] -= 1;
         this.clearedIce += 1;
@@ -2706,17 +2889,32 @@ export class GameScene extends Phaser.Scene {
           this.iceSprites[row][col] = null;
           this.time.delayedCall(delayMs, () => {
             this._spawnColorBurst(center.x, center.y, 0x9ef0ff);
+            this._spawnShardBurst(center.x, center.y, 0xa8f4ff, 8, 112);
+            const now = performance.now();
+            if (now - this.lastIceShatterMs > 65) {
+              this.lastIceShatterMs = now;
+              this.soundMgr.playIceShatter(true);
+            }
             if (iceImg.scene) iceImg.destroy();
           });
         } else if (iceImg) {
           this.time.delayedCall(delayMs, () => {
-            if (iceImg.scene) iceImg.setTexture(ASSET_KEYS.ice1);
+            if (iceImg.scene) {
+              iceImg.setTexture(ASSET_KEYS.ice1);
+              this.tweens.add({ targets: iceImg, scale: { from: iceImg.scaleX * 1.12, to: iceImg.scaleX }, duration: 110, ease: 'Quad.easeOut' });
+            }
             this._spawnColorBurst(center.x, center.y, 0xbef5ff);
+            this._spawnShardBurst(center.x, center.y, 0xd8faff, 5, 86);
+            const now = performance.now();
+            if (now - this.lastIceShatterMs > 65) {
+              this.lastIceShatterMs = now;
+              this.soundMgr.playIceShatter(false);
+            }
           });
         }
       }
 
-      // Break Iron Chain Lock
+      // Break Iron Chain Lock with metallic shards
       if (this.engine.locks[row][col] > 0) {
         this.engine.locks[row][col] = 0;
         this.brokenLocks += 1;
@@ -2725,6 +2923,7 @@ export class GameScene extends Phaser.Scene {
           this.lockSprites[row][col] = null;
           this.time.delayedCall(delayMs, () => {
             this._spawnColorBurst(center.x, center.y, 0xd8e2f0);
+            this._spawnShardBurst(center.x, center.y, 0xcad6e6, 7, 102);
             if (lockImg.scene) lockImg.destroy();
           });
         }
@@ -2754,7 +2953,7 @@ export class GameScene extends Phaser.Scene {
         return;
       }
 
-      // Orthogonal neighbors for Chests & Wild Moss
+      // Orthogonal neighbors for Chests, Wild Moss & reactive Stone dust chips
       dirs.forEach(([dr, dc]) => {
         const nr = row + dr;
         const nc = col + dc;
@@ -2771,6 +2970,11 @@ export class GameScene extends Phaser.Scene {
             touchedCols.add(nc);
             this.colBusy[nc] += 1;
           }
+        }
+
+        if (this.engine.grid[nr][nc] === CELL_TYPES.STONE && blastLabel) {
+          const sc = this._cellCenter(nr, nc);
+          this._spawnShardBurst(sc.x, sc.y, 0x9aa4b2, 4, 72);
         }
 
         if (this.engine.moss[nr][nc] > 0 && !hitMoss.has(nKey)) {
@@ -2859,16 +3063,24 @@ export class GameScene extends Phaser.Scene {
         return;
       }
 
+      const perTileScore = Math.round(
+        (maxCluster >= 5 ? 25 : maxCluster === 4 ? 15 : 10) *
+          (1 + Math.max(0, chainCombo - 1) * 0.5)
+      );
       const doPop = () => {
         this._spawnColorBurst(center.x, center.y, jewelSpec.particleHex);
+        if (chainCombo >= 2 || maxCluster >= 4 || blastLabel) {
+          this._spawnShardBurst(center.x, center.y, jewelSpec.particleHex, 4, 88);
+        }
+        this._spawnTileScore(center.x, center.y, perTileScore, chainCombo);
         if (!sprite || !sprite.scene) return;
         this._detachSpecialFx(sprite);
         this.tweens.killTweensOf(sprite);
         const baseScale = sprite.getData('baseScale') || JEWEL_BASE_SCALE;
         this.tweens.add({
           targets: sprite,
-          scale: baseScale * 1.18,
-          duration: 36,
+          scale: baseScale * 1.22,
+          duration: 34,
           ease: 'Quad.easeOut',
           onComplete: () => {
             if (!sprite.scene) return;
@@ -2876,8 +3088,8 @@ export class GameScene extends Phaser.Scene {
               targets: sprite,
               scale: 0,
               alpha: 0,
-              angle: Phaser.Math.Between(-20, 20),
-              duration: Math.max(60, TIMINGS.popMs - 36),
+              angle: Phaser.Math.Between(-24, 24),
+              duration: Math.max(54, TIMINGS.popMs - 34),
               ease: 'Quad.easeIn',
               onComplete: () => {
                 if (sprite.scene) sprite.destroy();
@@ -2898,10 +3110,25 @@ export class GameScene extends Phaser.Scene {
     this.score += waveScore;
     this._refreshGoalHud();
     this.soundMgr.playMatch(chainCombo, maxCluster);
+    if (chainCombo >= 2) {
+      this.soundMgr.playComboAccent(chainCombo);
+      const flashCol =
+        chainCombo >= 5 ? 0xff7ae0 : chainCombo === 4 ? 0xffa83b : chainCombo === 3 ? 0xffcf4d : 0xffe994;
+      const flashAlpha = Math.min(0.3, 0.1 + (chainCombo - 1) * 0.05);
+      this._triggerScreenFlash(flashCol, flashAlpha, Math.min(320, 180 + chainCombo * 26));
+      if (chainCombo >= 3) {
+        const boardCx = BOARD_CONFIG.originX + BOARD_CONFIG.innerSize / 2;
+        const boardCy = BOARD_CONFIG.originY + BOARD_CONFIG.innerSize / 2;
+        this._spawnLightRays(boardCx, boardCy, flashCol, Math.min(14, 8 + chainCombo), 340, 440);
+      }
+    }
 
     // Expressive combo & blast messages!
     if (blastLabel) {
       this._showToast(getBombLabel(blastLabel));
+      if (chainCombo >= 2) {
+        this.cameras.main.shake(125, Math.min(0.007, 0.002 * chainCombo));
+      }
     } else if (chainCombo >= 2) {
       const label =
         chainCombo >= 5
@@ -2912,7 +3139,7 @@ export class GameScene extends Phaser.Scene {
               ? t('game.combos.super')
               : t('game.combos.combo2');
       this._showToast(label);
-      this.cameras.main.shake(95, Math.min(0.0045, 0.0017 * chainCombo));
+      this.cameras.main.shake(Math.min(200, 100 + chainCombo * 18), Math.min(0.0072, 0.0021 * chainCombo));
     } else if (bombSpawns.size > 0) {
       const firstBomb = Array.from(bombSpawns.values())[0];
       const msg =
@@ -2922,13 +3149,16 @@ export class GameScene extends Phaser.Scene {
             ? t('game.bombs.areaBomb')
             : t('game.bombs.lineBomb');
       this._showToast(msg);
-      this.cameras.main.shake(95, 0.003);
+      this.cameras.main.shake(105, 0.0034);
     } else if (maxCluster >= 5) {
       this._showToast(t('game.combos.brilliant'));
-      this.cameras.main.shake(110, 0.0036);
+      this.cameras.main.shake(120, 0.004);
+      const boardCx = BOARD_CONFIG.originX + BOARD_CONFIG.innerSize / 2;
+      const boardCy = BOARD_CONFIG.originY + BOARD_CONFIG.innerSize / 2;
+      this._spawnLightRays(boardCx, boardCy, 0xffe46b, 10, 260, 380);
     } else if (maxCluster === 4) {
       this._showToast(t('game.combos.great'));
-      this.cameras.main.shake(80, 0.002);
+      this.cameras.main.shake(85, 0.0022);
     }
 
     this.time.delayedCall(Math.min(420, maxDelay) + TIMINGS.popMs, () => {
@@ -2978,23 +3208,32 @@ export class GameScene extends Phaser.Scene {
    */
   _spawnSweepingLaser(row, col, isHorizontal, tintHex, thickness = 1.0, stepMs = 25) {
     const center = this._cellCenter(row, col);
-    const beam = this.add.image(
-      isHorizontal ? BOARD_CONFIG.originX + BOARD_CONFIG.innerSize / 2 : center.x,
-      isHorizontal ? center.y : BOARD_CONFIG.originY + BOARD_CONFIG.innerSize / 2,
-      ASSET_KEYS.beam
-    );
+    const beamX = isHorizontal ? BOARD_CONFIG.originX + BOARD_CONFIG.innerSize / 2 : center.x;
+    const beamY = isHorizontal ? center.y : BOARD_CONFIG.originY + BOARD_CONFIG.innerSize / 2;
+
+    // Outer radiant colored beam
+    const beam = this.add.image(beamX, beamY, ASSET_KEYS.beam);
     beam.setBlendMode('ADD').setTint(tintHex);
-    beam.setDisplaySize(BOARD_CONFIG.innerSize + 44, 58 * thickness);
+    beam.setDisplaySize(BOARD_CONFIG.innerSize + 64, 72 * thickness);
     if (!isHorizontal) beam.setAngle(90);
     const fullScaleY = beam.scaleY;
     beam.setAlpha(0.95);
     this.fxContainer.add(beam);
 
-    // Sweeping laser heads traveling from origin to both ends of the row/column
-    const minCoord = isHorizontal ? BOARD_CONFIG.originX - 8 : BOARD_CONFIG.originY - 8;
+    // Blazing white inner core beam
+    const core = this.add.image(beamX, beamY, ASSET_KEYS.beam);
+    core.setBlendMode('ADD').setTint(0xffffff);
+    core.setDisplaySize(BOARD_CONFIG.innerSize + 64, 24 * thickness);
+    if (!isHorizontal) core.setAngle(90);
+    const coreFullScaleY = core.scaleY;
+    core.setAlpha(0.98);
+    this.fxContainer.add(core);
+
+    // Sweeping comet heads traveling from origin to both ends of the row/column
+    const minCoord = isHorizontal ? BOARD_CONFIG.originX - 12 : BOARD_CONFIG.originY - 12;
     const maxCoord = isHorizontal
-      ? BOARD_CONFIG.originX + BOARD_CONFIG.innerSize + 8
-      : BOARD_CONFIG.originY + BOARD_CONFIG.innerSize + 8;
+      ? BOARD_CONFIG.originX + BOARD_CONFIG.innerSize + 12
+      : BOARD_CONFIG.originY + BOARD_CONFIG.innerSize + 12;
     const spanCells = isHorizontal
       ? Math.max(col, this.level.cols - 1 - col)
       : Math.max(row, this.level.rows - 1 - row);
@@ -3002,7 +3241,7 @@ export class GameScene extends Phaser.Scene {
 
     [minCoord, maxCoord].forEach((dest) => {
       const head = this._acquireFromPool(this.glowPool, ASSET_KEYS.glow);
-      head.setPosition(center.x, center.y).setScale(0.75 * thickness).setTint(0xffffff).setAlpha(1);
+      head.setPosition(center.x, center.y).setScale(0.95 * thickness).setTint(0xffffff).setAlpha(1);
       this.tweens.add({
         targets: head,
         x: isHorizontal ? dest : center.x,
@@ -3013,15 +3252,45 @@ export class GameScene extends Phaser.Scene {
       });
     });
 
+    // Pooled sparks sprayed along the beam path
+    for (let i = 0; i < 10; i += 1) {
+      const frac = i / 9;
+      const sx = isHorizontal ? minCoord + (maxCoord - minCoord) * frac : center.x + Phaser.Math.Between(-10, 10);
+      const sy = isHorizontal ? center.y + Phaser.Math.Between(-10, 10) : minCoord + (maxCoord - minCoord) * frac;
+      const sp = this._acquireFromPool(this.sparklePool, ASSET_KEYS.sparkle);
+      sp.setPosition(sx, sy).setScale(Phaser.Math.FloatBetween(0.28, 0.5)).setTint(i % 2 === 0 ? 0xffffff : tintHex).setAlpha(1);
+      this.tweens.add({
+        targets: sp,
+        x: sx + (isHorizontal ? Phaser.Math.Between(-16, 16) : Phaser.Math.Between(-42, 42)),
+        y: sy + (isHorizontal ? Phaser.Math.Between(-42, 42) : Phaser.Math.Between(-16, 16)),
+        scale: 0,
+        alpha: 0,
+        duration: Phaser.Math.Between(220, 340),
+        ease: 'Cubic.easeOut',
+        onComplete: () => this._releaseToPool(sp),
+      });
+    }
+
     this.tweens.add({
       targets: beam,
       scaleY: fullScaleY * 0.08,
       alpha: 0,
-      duration: sweepDur + 120,
+      duration: sweepDur + 140,
       delay: 35,
       ease: 'Cubic.easeOut',
       onComplete: () => {
         if (beam.scene) beam.destroy();
+      },
+    });
+    this.tweens.add({
+      targets: core,
+      scaleY: coreFullScaleY * 0.05,
+      alpha: 0,
+      duration: sweepDur + 95,
+      delay: 25,
+      ease: 'Cubic.easeOut',
+      onComplete: () => {
+        if (core.scene) core.destroy();
       },
     });
   }
@@ -3053,7 +3322,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   /**
-   * Jagged multi-segment electric lightning bolt from spinning Color Bomb to target gem.
+   * Branching multi-segment electric lightning bolt with secondary side forks.
    */
   _spawnLightningBolt(x1, y1, x2, y2, tintHex) {
     const g = this.add.graphics();
@@ -3063,36 +3332,70 @@ export class GameScene extends Phaser.Scene {
     const dx = x2 - x1;
     const dy = y2 - y1;
     const dist = Math.hypot(dx, dy);
-    const segments = Math.max(4, Math.min(8, Math.round(dist / 52)));
+    const segments = Math.max(5, Math.min(9, Math.round(dist / 46)));
     const nx = dist > 0.1 ? -dy / dist : 0;
     const ny = dist > 0.1 ? dx / dist : 1;
 
     const pts = [{ x: x1, y: y1 }];
     for (let i = 1; i < segments; i += 1) {
       const f = i / segments;
-      const jitter = (Math.random() - 0.5) * 26;
+      const jitter = (Math.random() - 0.5) * 32;
       pts.push({ x: x1 + dx * f + nx * jitter, y: y1 + dy * f + ny * jitter });
     }
     pts.push({ x: x2, y: y2 });
 
+    // Generate 1-2 branching side forks off middle joints
+    const branches = [];
+    for (let i = 1; i < pts.length - 1; i += 1) {
+      if (Math.random() < 0.45 && branches.length < 2) {
+        const sign = Math.random() < 0.5 ? -1 : 1;
+        const p0 = pts[i];
+        const bLen = Phaser.Math.Between(24, 52);
+        const dirAngle = Math.atan2(dy, dx) + sign * Phaser.Math.FloatBetween(0.45, 0.95);
+        const p1 = { x: p0.x + Math.cos(dirAngle) * bLen * 0.52, y: p0.y + Math.sin(dirAngle) * bLen * 0.52 };
+        const p2 = {
+          x: p0.x + Math.cos(dirAngle + sign * 0.25) * bLen,
+          y: p0.y + Math.sin(dirAngle + sign * 0.25) * bLen,
+        };
+        branches.push([p0, p1, p2]);
+      }
+    }
+
     // Outer colored glow stroke
-    g.lineStyle(9, tintHex, 0.58);
+    g.lineStyle(11, tintHex, 0.52);
     g.beginPath();
     g.moveTo(pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length; i += 1) g.lineTo(pts[i].x, pts[i].y);
     g.strokePath();
 
-    // Inner bright white lightning core
-    g.lineStyle(3.2, 0xffffff, 0.98);
+    // Inner bright electric core
+    g.lineStyle(3.6, 0xffffff, 0.99);
     g.beginPath();
     g.moveTo(pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length; i += 1) g.lineTo(pts[i].x, pts[i].y);
     g.strokePath();
+
+    // Side branches
+    branches.forEach(([p0, p1, p2]) => {
+      g.lineStyle(5.5, tintHex, 0.46);
+      g.beginPath();
+      g.moveTo(p0.x, p0.y);
+      g.lineTo(p1.x, p1.y);
+      g.lineTo(p2.x, p2.y);
+      g.strokePath();
+
+      g.lineStyle(1.8, 0xffffff, 0.9);
+      g.beginPath();
+      g.moveTo(p0.x, p0.y);
+      g.lineTo(p1.x, p1.y);
+      g.lineTo(p2.x, p2.y);
+      g.strokePath();
+    });
 
     this.tweens.add({
       targets: g,
       alpha: 0,
-      duration: 210,
+      duration: 260,
       ease: 'Cubic.easeOut',
       onComplete: () => {
         if (g.scene) g.destroy();
@@ -3101,14 +3404,14 @@ export class GameScene extends Phaser.Scene {
   }
 
   /**
-   * Flying faceted debris shards for Area Bomb, Supernova, and Vault Wipe blasts.
+   * Flying faceted debris shards for Area Bomb, Supernova, Vault Wipe, chests, ice, and stones.
    */
   _spawnShardBurst(x, y, tintHex, count = 10, maxRadius = 150) {
     let spawned = 0;
     for (let i = 0; i < count; i += 1) {
-      // Cap total shard pool size for rock-solid 60fps on phones during chain reactions
+      // Cap total shard pool size for rock-solid 60fps on low-end phones during chain reactions
       const hasFree = this.shardPool.some((s) => !s.active && s.scene);
-      if (!hasFree && this.shardPool.length >= 64) break;
+      if (!hasFree && this.shardPool.length >= 96) break;
       const sh = this._acquireFromPool(this.shardPool, ASSET_KEYS.shard);
       const angle = (Math.PI * 2 * i) / count + Phaser.Math.FloatBetween(-0.25, 0.25);
       const dist = Phaser.Math.Between(Math.round(maxRadius * 0.45), maxRadius);
@@ -3143,6 +3446,105 @@ export class GameScene extends Phaser.Scene {
     this._spawnLightningBolt(x1, y1, x2, y2, tintHex);
   }
 
+  _dimBoardForSpecial(durationMs = 400, peakAlpha = 0.62, tintHex = 0x090b22) {
+    if (!this.boardDimmer) return;
+    this.tweens.killTweensOf(this.boardDimmer);
+    this.boardDimmer.setFillStyle(tintHex, 1);
+    this.tweens.add({
+      targets: this.boardDimmer,
+      alpha: peakAlpha,
+      duration: 95,
+      ease: 'Quad.easeOut',
+      onComplete: () => {
+        if (!this.boardDimmer || !this.boardDimmer.scene) return;
+        this.tweens.add({
+          targets: this.boardDimmer,
+          alpha: 0,
+          duration: Math.max(180, durationMs - 95),
+          delay: 95,
+          ease: 'Cubic.easeOut',
+        });
+      },
+    });
+  }
+
+  _spawnLightRays(x, y, tintHex = 0xffe46b, rayCount = 12, radius = 280, durationMs = 460) {
+    const rays = this.add.graphics();
+    rays.setPosition(x, y).setBlendMode('ADD').setAlpha(0.75).setScale(0.35);
+    rays.fillStyle(tintHex, 0.55);
+    const step = (Math.PI * 2) / rayCount;
+    for (let i = 0; i < rayCount; i += 1) {
+      const a = i * step;
+      const spread = step * 0.22;
+      rays.fillTriangle(
+        0,
+        0,
+        Math.cos(a - spread) * radius,
+        Math.sin(a - spread) * radius,
+        Math.cos(a + spread) * radius,
+        Math.sin(a + spread) * radius
+      );
+    }
+    this.fxContainer.add(rays);
+    this.tweens.add({
+      targets: rays,
+      scale: 1.28,
+      angle: Phaser.Math.Between(18, 34),
+      alpha: 0,
+      duration: durationMs,
+      ease: 'Cubic.easeOut',
+      onComplete: () => {
+        if (rays.scene) rays.destroy();
+      },
+    });
+  }
+
+  _flyCrownToGoal(startX, startY) {
+    const crownWidget = (this.goalWidgets || []).find((w) => w.goal.type === 'crown');
+    let targetX = VIEWPORT.centerX;
+    let targetY = VIEWPORT.safeTop + 70;
+    if (crownWidget && crownWidget.icon && crownWidget.icon.active) {
+      const m = crownWidget.icon.getWorldTransformMatrix();
+      targetX = m.tx;
+      targetY = m.ty;
+    }
+
+    const flyer = this.add.image(startX, startY, ASSET_KEYS.crown).setDisplaySize(54, 54).setDepth(32);
+    const midX = (startX + targetX) * 0.5 + (startX < targetX ? -40 : 40);
+    const midY = Math.min(startY, targetY) - 85;
+    const state = { t: 0 };
+
+    this.tweens.add({
+      targets: state,
+      t: 1,
+      duration: 520,
+      ease: 'Cubic.easeInOut',
+      onUpdate: () => {
+        if (!flyer.scene) return;
+        const tVal = state.t;
+        const inv = 1 - tVal;
+        flyer.x = inv * inv * startX + 2 * inv * tVal * midX + tVal * tVal * targetX;
+        flyer.y = inv * inv * startY + 2 * inv * tVal * midY + tVal * tVal * targetY;
+        flyer.setScale(Phaser.Math.Linear(0.36, 0.24, tVal));
+        flyer.setAngle(Math.sin(tVal * Math.PI) * 18);
+      },
+      onComplete: () => {
+        this._spawnRing(targetX, targetY, 0xffe45c, 1.35);
+        this._spawnColorBurst(targetX, targetY, 0xffe45c);
+        if (crownWidget && crownWidget.icon && crownWidget.icon.active) {
+          const baseS = crownWidget.icon.scaleX;
+          this.tweens.add({
+            targets: crownWidget.icon,
+            scale: { from: baseS * 1.4, to: baseS },
+            duration: 240,
+            ease: 'Back.easeOut',
+          });
+        }
+        if (flyer.scene) flyer.destroy();
+      },
+    });
+  }
+
   _triggerScreenFlash(tintHex, peakAlpha = 0.35, duration = 240) {
     if (!this.screenFlash) return;
     this.tweens.killTweensOf(this.screenFlash);
@@ -3166,6 +3568,8 @@ export class GameScene extends Phaser.Scene {
     const hp = this.engine.chestHp[r][c];
     const sprite = this.sprites[r][c];
     const center = this._cellCenter(r, c);
+    const splinterColor = isHeavy ? 0xbec8d9 : 0xc97b36;
+    const now = performance.now();
 
     if (hp <= 0) {
       this.engine.grid[r][c] = null;
@@ -3174,25 +3578,46 @@ export class GameScene extends Phaser.Scene {
       this.sprites[r][c] = null;
       this.openedChests += 1;
       this.score += 180;
+      if (now - this.lastChestCrackMs > 70) {
+        this.lastChestCrackMs = now;
+        this.soundMgr.playChestCrack(true);
+      }
       this._spawnColorBurst(center.x, center.y, 0xffdc4d);
-      this._spawnRing(center.x, center.y, 0xffe46b, 1.55);
+      this._spawnShardBurst(center.x, center.y, splinterColor, 14, 155);
+      this._spawnShardBurst(center.x, center.y, 0xffe46b, 6, 120);
+      this._spawnRing(center.x, center.y, 0xffe46b, 1.75);
       this._spawnFloatingScore(center.x, center.y, '+180', true);
+      this.cameras.main.shake(110, 0.0042);
       if (sprite && sprite.scene) {
         this.tweens.killTweensOf(sprite);
         this.tweens.add({
           targets: sprite,
-          scale: 0,
-          alpha: 0,
-          duration: 130,
-          ease: 'Back.easeIn',
+          scale: sprite.scaleX * 1.18,
+          duration: 45,
+          ease: 'Quad.easeOut',
           onComplete: () => {
-            if (sprite.scene) sprite.destroy();
+            if (!sprite.scene) return;
+            this.tweens.add({
+              targets: sprite,
+              scale: 0,
+              alpha: 0,
+              angle: Phaser.Math.Between(-18, 18),
+              duration: 130,
+              ease: 'Back.easeIn',
+              onComplete: () => {
+                if (sprite.scene) sprite.destroy();
+              },
+            });
           },
         });
       }
       return true;
     }
 
+    if (now - this.lastChestCrackMs > 70) {
+      this.lastChestCrackMs = now;
+      this.soundMgr.playChestCrack(false);
+    }
     if (sprite && sprite.scene) {
       const nextKey = isHeavy
         ? hp === 2
@@ -3204,7 +3629,7 @@ export class GameScene extends Phaser.Scene {
       sprite.setTexture(nextKey);
       this.tweens.add({
         targets: sprite,
-        x: center.x + 5,
+        x: center.x + 6,
         duration: 42,
         yoyo: true,
         repeat: 2,
@@ -3214,6 +3639,7 @@ export class GameScene extends Phaser.Scene {
       });
     }
     this._spawnColorBurst(center.x, center.y, 0xffc64d);
+    this._spawnShardBurst(center.x, center.y, splinterColor, 7, 108);
     return false;
   }
 
@@ -3256,24 +3682,16 @@ export class GameScene extends Phaser.Scene {
           this.droppedCrowns += 1;
           this.score += 300;
           crownExitCols.add(c);
-          this.soundMgr.playBonusTick(this.droppedCrowns + 3);
-          this._spawnRing(center.x, center.y, 0xffe45c, 1.7);
+          this.soundMgr.playCrownCollect();
+          this._spawnRing(center.x, center.y, 0xffe45c, 1.85);
           this._spawnColorBurst(center.x, center.y, 0xffe45c);
+          this._spawnShardBurst(center.x, center.y, 0xffe45c, 8, 120);
           this._spawnFloatingScore(center.x, center.y, '+300', true);
+          this._flyCrownToGoal(center.x, center.y);
           this._refreshGoalHud();
 
           if (sp && sp.scene) {
-            this.tweens.add({
-              targets: sp,
-              y: center.y + 72,
-              scale: 0.1,
-              alpha: 0,
-              duration: 180,
-              ease: 'Quad.easeIn',
-              onComplete: () => {
-                if (sp.scene) sp.destroy();
-              },
-            });
+            sp.destroy();
           }
         }
       }
@@ -3305,17 +3723,23 @@ export class GameScene extends Phaser.Scene {
 
     const scheduleFastFall = (sprite, dist, targetY, colIndex) => {
       pending += 1;
+      const baseScale = sprite.getData('baseScale') || JEWEL_BASE_SCALE;
       const duration = Phaser.Math.Clamp(
         TIMINGS.fallMinMs + dist * TIMINGS.fallPerCellMs,
         TIMINGS.fallMinMs,
         TIMINGS.fallMaxMs
       );
 
+      // Subtle vertical stretch while falling rapidly
+      if (dist >= 2 && sprite.active) {
+        sprite.setScale(baseScale * 0.9, baseScale * 1.12);
+      }
+
       this.tweens.add({
         targets: sprite,
         y: targetY,
         duration,
-        delay: (colIndex % 3) * TIMINGS.fallStaggerMs,
+        delay: (colIndex % 4) * TIMINGS.fallStaggerMs,
         ease: 'Quad.easeIn',
         onUpdate: () => {
           this._applyBoardClipToSprite(sprite);
@@ -3326,7 +3750,7 @@ export class GameScene extends Phaser.Scene {
             sprite.setCrop();
           }
           this.soundMgr.playLand();
-          this._smallBounceLand(sprite, targetY);
+          this._smallBounceLand(sprite, targetY, dist);
           pending -= 1;
           if (pending <= 0) finishAllCols();
         },
@@ -3359,26 +3783,40 @@ export class GameScene extends Phaser.Scene {
     if (pending === 0) finishAllCols();
   }
 
-  _smallBounceLand(sprite, targetY) {
+  _smallBounceLand(sprite, targetY, fallDist = 1) {
     if (!sprite || !sprite.active) return;
     const baseScale = sprite.getData('baseScale') || JEWEL_BASE_SCALE;
-    const bounceDy = this.level && this.level.reverseGravity ? 6 : -6;
+    const intensity = Math.min(1.5, 0.78 + fallDist * 0.14);
+    const squashX = 1 + 0.14 * intensity;
+    const squashY = Math.max(0.78, 1 - 0.14 * intensity);
+    const bounceDy = (this.level && this.level.reverseGravity ? 1 : -1) * Math.round(5 + intensity * 4);
+
     this.tweens.add({
       targets: sprite,
       y: targetY + bounceDy,
-      scaleX: baseScale * 1.07,
-      scaleY: baseScale * 0.93,
-      duration: 38,
+      scaleX: baseScale * squashX,
+      scaleY: baseScale * squashY,
+      duration: 50,
       ease: 'Quad.easeOut',
       onComplete: () => {
         if (!sprite.active) return;
         this.tweens.add({
           targets: sprite,
           y: targetY,
-          scaleX: baseScale,
-          scaleY: baseScale,
-          duration: 44,
-          ease: 'Quad.easeIn',
+          scaleX: baseScale * 0.95,
+          scaleY: baseScale * 1.05,
+          duration: 48,
+          ease: 'Quad.easeInOut',
+          onComplete: () => {
+            if (!sprite.active) return;
+            this.tweens.add({
+              targets: sprite,
+              scaleX: baseScale,
+              scaleY: baseScale,
+              duration: 52,
+              ease: 'Quad.easeOut',
+            });
+          },
         });
       },
     });
@@ -3739,34 +4177,104 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
-  _spawnFloatingScore(x, y, textStr, emphasize = false) {
-    const txt = this.add
-      .text(x, y, textStr, {
+  _acquireScoreText() {
+    for (let i = 0; i < this.scoreTextPool.length; i += 1) {
+      const t = this.scoreTextPool[i];
+      if (!t.active && t.scene) {
+        t.setActive(true).setVisible(true).setAlpha(1).setAngle(0);
+        return t;
+      }
+    }
+    if (this.scoreTextPool.length >= 64) return null;
+    const created = this.add
+      .text(-100, -100, '', {
         fontFamily: FONTS.ui,
-        fontSize: emphasize ? '36px' : '29px',
+        fontSize: '26px',
         fontStyle: '800',
         color: '#fffef2',
         stroke: '#3a1d0a',
-        strokeThickness: 6,
+        strokeThickness: 5,
       })
-      .setOrigin(0.5);
-    txt.setScale(0.65);
-    this.fxContainer.add(txt);
+      .setOrigin(0.5)
+      .setActive(true)
+      .setVisible(true);
+    this.fxContainer.add(created);
+    this.scoreTextPool.push(created);
+    return created;
+  }
+
+  _spawnTileScore(x, y, value, chainCombo = 1) {
+    const txt = this._acquireScoreText();
+    if (!txt) return;
+    const col =
+      chainCombo >= 5
+        ? '#ff85e6'
+        : chainCombo === 4
+          ? '#ff9d3b'
+          : chainCombo === 3
+            ? '#ffe659'
+            : chainCombo === 2
+              ? '#fff7a8'
+              : '#ffffff';
+    txt
+      .setPosition(x, y)
+      .setText(`${value}`)
+      .setFontSize(chainCombo >= 3 ? '28px' : '24px')
+      .setColor(col)
+      .setScale(0.58)
+      .setAlpha(1);
+    this.tweens.killTweensOf(txt);
+    this.tweens.add({
+      targets: txt,
+      scale: 1.08,
+      duration: 90,
+      ease: 'Back.easeOut',
+      onComplete: () => {
+        if (!txt.scene) return;
+        this.tweens.add({
+          targets: txt,
+          y: y - 42,
+          alpha: 0,
+          scale: 0.88,
+          duration: 380,
+          ease: 'Cubic.easeOut',
+          onComplete: () => {
+            if (txt.scene) txt.setActive(false).setVisible(false);
+          },
+        });
+      },
+    });
+  }
+
+  _spawnFloatingScore(x, y, textStr, emphasize = false) {
+    const txt = this._acquireScoreText();
+    if (!txt) return;
+    txt
+      .setPosition(x, y)
+      .setText(textStr)
+      .setFontSize(emphasize ? '36px' : '29px')
+      .setColor(emphasize ? '#ffe975' : '#fffef2')
+      .setScale(0.65)
+      .setAlpha(1);
+    this.tweens.killTweensOf(txt);
 
     this.tweens.add({
       targets: txt,
-      scale: 1.06,
+      scale: 1.12,
       duration: 105,
       ease: 'Back.easeOut',
       onComplete: () => {
+        if (!txt.scene) return;
         this.tweens.add({
           targets: txt,
-          y: y - 54,
+          y: y - 58,
           alpha: 0,
           scale: 0.94,
           duration: 460,
           ease: 'Cubic.easeOut',
-          onComplete: () => txt.destroy(),
+          onComplete: () => {
+            if (txt.scene) txt.setActive(false).setVisible(false);
+          },
         });
       },
     });
@@ -3958,7 +4466,7 @@ export class GameScene extends Phaser.Scene {
     container.add(scrim);
 
     const cw = 544;
-    const ch = isWin ? 646 : showPiExtraMoves ? 628 : 520;
+    const ch = isWin ? 718 : showPiExtraMoves ? 628 : 520;
     const fitScale = () =>
       Math.min(1, (VIEWPORT.width - 36) / cw, (VIEWPORT.height - 60) / ch);
     const card = this.add.container(VIEWPORT.centerX, VIEWPORT.centerY - 14);
@@ -4075,24 +4583,67 @@ export class GameScene extends Phaser.Scene {
     );
 
     let statY = -ch / 2 + 194;
+    const lastStarDoneDelay = isWin ? 200 + Math.max(0, earnedStars - 1) * 280 + 340 : 0;
     if (isWin) {
       [-92, 0, 92].forEach((sx, i) => {
-        const star = this.add
-          .image(sx, -ch / 2 + 188 + (i === 1 ? -10 : 4), ASSET_KEYS.star)
-          .setDisplaySize(i === 1 ? 80 : 66, i === 1 ? 80 : 66);
+        const sy = -ch / 2 + 188 + (i === 1 ? -10 : 4);
+        const targetSize = i === 1 ? 80 : 66;
+        const star = this.add.image(sx, sy, ASSET_KEYS.star).setDisplaySize(targetSize, targetSize);
         if (i >= earnedStars) {
-          star.setTint(0xb5a489).setAlpha(0.55);
+          star.setTint(0xb5a489).setAlpha(0.5);
+          card.add(star);
         } else {
+          const glow = this.add
+            .image(sx, sy, ASSET_KEYS.glow)
+            .setDisplaySize(targetSize * 1.9, targetSize * 1.9)
+            .setTint(0xffe066)
+            .setAlpha(0)
+            .setBlendMode('ADD');
+          card.add(glow);
+
           star.setScale(0);
-          this.tweens.add({
-            targets: star,
-            scale: (i === 1 ? 80 : 66) / 96,
-            duration: 380,
-            delay: 120 + i * 130,
-            ease: 'Back.easeOut',
+          card.add(star);
+          const delay = 180 + i * 280;
+          const targetScale = targetSize / 96;
+          this.time.delayedCall(delay, () => {
+            if (!card.scene || !star.scene) return;
+            this.soundMgr.playBonusTick(i * 2 + 1);
+            this.tweens.add({
+              targets: star,
+              scale: targetScale,
+              duration: 360,
+              ease: 'Back.easeOut',
+            });
+            this.tweens.add({
+              targets: glow,
+              alpha: { from: 0.78, to: 0.24 },
+              scale: { from: 0.4, to: 1.15 },
+              duration: 460,
+              ease: 'Cubic.easeOut',
+            });
+            for (let k = 0; k < 6; k += 1) {
+              const ang = (Math.PI * 2 * k) / 6;
+              const sp = this.add
+                .image(sx, sy, ASSET_KEYS.sparkle)
+                .setDisplaySize(22, 22)
+                .setTint(k % 2 === 0 ? 0xffe46b : 0xffffff)
+                .setBlendMode('ADD');
+              card.add(sp);
+              this.tweens.add({
+                targets: sp,
+                x: sx + Math.cos(ang) * 48,
+                y: sy + Math.sin(ang) * 48,
+                scale: 0.1,
+                alpha: 0,
+                duration: 420,
+                ease: 'Cubic.easeOut',
+                onComplete: () => {
+                  if (sp.scene) sp.destroy();
+                },
+              });
+            }
           });
         }
-        card.add(star);
       });
       statY = -ch / 2 + 276;
     }
@@ -4184,14 +4735,117 @@ export class GameScene extends Phaser.Scene {
     }
 
     const vState = progressStore.getVillageState();
-    const canBuildVillage = Boolean(
-      getNextAffordableBuilding(
-        vState.buildings,
-        progressStore.getAvailableVillageStars(),
-        vState.unlockedVillages
-      )
+    const availVillageStars = progressStore.getAvailableVillageStars();
+    const nextAffordableBuilding = getNextAffordableBuilding(
+      vState.buildings,
+      availVillageStars,
+      vState.unlockedVillages
     );
+    const canBuildVillage = Boolean(nextAffordableBuilding);
     const hasNext = !this.isDaily && this.level.id < TOTAL_LEVELS;
+
+    // Reveal Village Unlock preview right after earned stars finish popping!
+    if (isWin) {
+      let targetVillage = null;
+      let targetBuilding = nextAffordableBuilding;
+      let isReady = Boolean(nextAffordableBuilding);
+
+      if (targetBuilding) {
+        targetVillage =
+          VILLAGES.find((v) => v.buildings.some((b) => b.id === targetBuilding.id)) || VILLAGES[0];
+      } else {
+        for (let vi = 0; vi < VILLAGES.length; vi += 1) {
+          const v = VILLAGES[vi];
+          if (!vState.unlockedVillages.includes(v.id)) continue;
+          const inc = v.buildings.find((b) => (vState.buildings[b.id] || 0) < b.costs.length);
+          if (inc) {
+            targetVillage = v;
+            targetBuilding = inc;
+            break;
+          }
+        }
+      }
+
+      const stripY = ch / 2 - 232;
+      const stripW = cw - 68;
+      const stripH = 62;
+      const unlockStrip = this.add.container(0, stripY + 14).setAlpha(0);
+
+      const sBg = this.add.graphics();
+      sBg.fillStyle(isReady ? 0xe7f5e1 : 0xf2e4c8, 1);
+      sBg.fillRoundedRect(-stripW / 2, -stripH / 2, stripW, stripH, 16);
+      sBg.lineStyle(2.5, isReady ? 0x3ea357 : 0xcfa972, 0.95);
+      sBg.strokeRoundedRect(-stripW / 2, -stripH / 2, stripW, stripH, 16);
+      unlockStrip.add(sBg);
+
+      let stripMsg = t('game.villageUnlockAllDone');
+      let stripIconKey = this.textures.exists('icon_gift_chest') ? 'icon_gift_chest' : ASSET_KEYS.star;
+      let showProgressBar = false;
+      let progressRatio = 1;
+
+      if (targetBuilding && targetVillage) {
+        const curStage = vState.buildings[targetBuilding.id] || 0;
+        const nextCost = targetBuilding.costs[curStage] || 1;
+        const bName = getBuildingField(targetVillage.id, targetBuilding.id, 'name', targetBuilding.name);
+        const texKey = `village_${targetBuilding.id}_${Math.min(curStage + 1, 3)}`;
+        stripIconKey = this.textures.exists(texKey) ? texKey : ASSET_KEYS.star;
+        if (isReady) {
+          stripMsg = t('game.villageUnlockReady', { name: bName, cost: nextCost });
+        } else {
+          stripMsg = t('game.villageUnlockProgress', {
+            have: availVillageStars,
+            cost: nextCost,
+            name: bName,
+          });
+          showProgressBar = true;
+          progressRatio = Math.max(0, Math.min(1, availVillageStars / nextCost));
+        }
+      }
+
+      const ic = this.add.image(-stripW / 2 + 34, 0, stripIconKey).setDisplaySize(44, 42);
+      unlockStrip.add(ic);
+
+      const textX = 16;
+      const textY = showProgressBar ? -9 : 0;
+      const msgObj = this.add
+        .text(textX, textY, stripMsg, {
+          fontFamily: FONTS.ui,
+          fontSize: '15.5px',
+          fontStyle: '800',
+          color: isReady ? '#1e6b34' : '#573314',
+        })
+        .setOrigin(0.5);
+      fitText(msgObj, stripW - 96, 11);
+      unlockStrip.add(msgObj);
+
+      if (showProgressBar) {
+        const pbW = stripW - 126;
+        const pbH = 9;
+        const pbX = 16;
+        const pbY = 13;
+        const pb = this.add.graphics();
+        pb.fillStyle(0xd9c29b, 1);
+        pb.fillRoundedRect(pbX - pbW / 2, pbY - pbH / 2, pbW, pbH, 4.5);
+        const fw = Math.round(pbW * progressRatio);
+        if (fw > 0) {
+          pb.fillStyle(0xf0b22c, 1);
+          pb.fillRoundedRect(pbX - pbW / 2, pbY - pbH / 2, Math.max(8, fw), pbH, 4.5);
+        }
+        unlockStrip.add(pb);
+      }
+
+      card.add(unlockStrip);
+      this.time.delayedCall(lastStarDoneDelay, () => {
+        if (!card.scene || !unlockStrip.scene) return;
+        this.tweens.add({
+          targets: unlockStrip,
+          alpha: 1,
+          y: stripY,
+          duration: 320,
+          ease: 'Back.easeOut',
+        });
+      });
+    }
 
     if (isWin && this.isDaily) {
       card.add(

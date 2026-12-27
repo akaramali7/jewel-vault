@@ -1,5 +1,15 @@
 import type { IncomingMessage, ServerResponse } from 'http';
-import { callPiApi, isValidPiIdentifier, parseBody, sendJson, setCorsHeaders } from './_utils.js';
+import {
+  callPiApi,
+  getCompletedPayment,
+  isValidPiIdentifier,
+  parseBody,
+  recordApprovedPayment,
+  recordCompletedPayment,
+  sendJson,
+  setCorsHeaders,
+  verifyCatalogPayment,
+} from './_utils.js';
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
   setCorsHeaders(res, req);
@@ -27,6 +37,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     if (!isValidPiIdentifier(paymentId)) {
       sendJson(res, 400, {
         success: false,
+        code: 'invalid_payment_id',
         error: 'Bad Request',
         message: 'Missing or invalid payment identifier in request body.',
       }, req);
@@ -41,13 +52,20 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         success: true,
         paymentId,
         status: 'recovered',
+        grant: null,
         payment: currentPayment,
       }, req);
       return;
     }
 
-    // 2. Check current status
+    // 2. Check current status & validate product against catalog
     const txid = currentPayment?.transaction?.txid || payment?.transaction?.txid || payment?.txid;
+    const verified = verifyCatalogPayment({
+      itemId: currentPayment?.metadata?.itemId,
+      amount: currentPayment?.amount,
+      metadata: currentPayment?.metadata,
+    });
+    const grant = verified.ok ? verified.item : null;
     let finalResult = currentPayment;
 
     if (currentPayment?.status?.user_cancelled || currentPayment?.status?.cancelled) {
@@ -56,18 +74,33 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         paymentId,
         status: 'cancelled',
         message: 'Payment was cancelled.',
+        grant: null,
         payment: currentPayment,
       }, req);
       return;
     }
 
-    if (currentPayment?.status?.developer_completed) {
+    if (currentPayment?.status?.developer_completed || getCompletedPayment(paymentId)) {
+      if (currentPayment?.status?.developer_completed && !getCompletedPayment(paymentId)) {
+        recordCompletedPayment(paymentId, String(txid || ''), grant);
+      }
       sendJson(res, 200, {
         success: true,
         paymentId,
         status: 'completed',
         alreadyCompleted: true,
+        grant,
         payment: currentPayment,
+      }, req);
+      return;
+    }
+
+    if (!verified.ok) {
+      sendJson(res, 400, {
+        success: false,
+        code: verified.code,
+        error: 'Invalid Incomplete Payment',
+        message: verified.message,
       }, req);
       return;
     }
@@ -75,6 +108,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     if (!currentPayment?.status?.developer_approved) {
       await callPiApi(`/payments/${encodeURIComponent(paymentId)}/approve`, 'POST');
     }
+    recordApprovedPayment(paymentId, verified.item);
 
     if (txid && !currentPayment?.status?.developer_completed) {
       finalResult = await callPiApi(
@@ -82,12 +116,16 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         'POST',
         { txid }
       );
+      recordCompletedPayment(paymentId, String(txid), verified.item);
     }
 
+    const isDone = Boolean(finalResult?.status?.developer_completed || (txid && finalResult));
     sendJson(res, 200, {
       success: true,
       paymentId,
-      status: finalResult?.status?.developer_completed ? 'completed' : 'recovered',
+      status: isDone ? 'completed' : 'recovered',
+      alreadyCompleted: false,
+      grant: isDone ? verified.item : null,
       payment: finalResult,
     }, req);
   } catch (err: any) {
@@ -96,6 +134,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       sendJson(res, 200, {
         success: true,
         status: 'not_found',
+        grant: null,
         message: 'Payment record no longer exists on Pi Network.',
       }, req);
       return;

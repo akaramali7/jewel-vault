@@ -16,8 +16,16 @@ import {
 } from '../config/villageConfig.js';
 import { openDailyChallengeModal } from '../ui/DailyChallengeModal.js';
 import { openSettingsModal } from '../ui/SettingsModal.js';
+import { openShopModal } from '../ui/ShopModal.js';
 import { createLivesPill } from '../ui/LivesUi.js';
 import { fitText, t } from '../i18n/index.js';
+import {
+  BUTTON_PALETTES,
+  createNewBadge,
+  drawBevelButton,
+  drawCartIcon,
+  drawGearIcon,
+} from '../ui/ButtonArt.js';
 
 /**
  * Clean, uncluttered Home screen:
@@ -37,6 +45,7 @@ export class HomeScene extends Phaser.Scene {
     this.crest = null;
     this.playerNameText = null;
     this.livesPill = null;
+    this.shopBtn = null;
     this.settingsBtn = null;
     this.settingsModal = null;
     this.logoGroup = null;
@@ -139,10 +148,17 @@ export class HomeScene extends Phaser.Scene {
       .setOrigin(0, 0.5)
       .setDepth(10);
 
-    this.livesPill = createLivesPill(this, VIEWPORT.hudRight - 166, topY, {
-      width: 140,
+    this.livesPill = createLivesPill(this, VIEWPORT.hudRight - 220, topY, {
+      width: 138,
       height: 44,
       depth: 10,
+    });
+
+    this.shopBtn = this._createShopButton(VIEWPORT.hudRight - 110, topY, () => {
+      if (this.settingsModal) return;
+      this.soundMgr.unlock();
+      this.soundMgr.playSelect();
+      openShopModal(this);
     });
 
     this.settingsBtn = this._createSettingsButton(VIEWPORT.hudRight - 50, topY, () => {
@@ -155,29 +171,39 @@ export class HomeScene extends Phaser.Scene {
     });
   }
 
+  _createShopButton(x, y, onClick) {
+    const c = this.add.container(x, y).setDepth(10);
+    const bg = this.add.graphics();
+    drawBevelButton(bg, 48, 48, 13, BUTTON_PALETTES.gold, { shadowY: 3.5, lip: 3.5, strokeW: 2.8 });
+    c.add(bg);
+
+    const cart = this.add.graphics();
+    drawCartIcon(cart);
+    cart.setPosition(0, -1).setScale(0.92);
+    c.add(cart);
+
+    const badge = createNewBadge(this, 18, -22, t('shop.newBadge'));
+    badge.setScale(0.76);
+    c.add(badge);
+
+    const hit = this.add.rectangle(0, 0, 58, 58, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+    hit.on('pointerdown', () => this.tweens.add({ targets: c, scale: 0.9, duration: 75, yoyo: true }));
+    hit.on('pointerup', onClick);
+    c.add(hit);
+    return c;
+  }
+
   _createSettingsButton(x, y, onClick) {
     const c = this.add.container(x, y).setDepth(10);
     const bg = this.add.graphics();
-    bg.fillStyle(0x3b1e0a, 0.55);
-    bg.fillCircle(0, 3, 23);
-    bg.fillStyle(0xa86732, 1);
-    bg.fillCircle(0, 0, 23);
-    bg.lineStyle(2.5, 0xffdfad, 0.82);
-    bg.strokeCircle(0, 0, 22);
+    drawBevelButton(bg, 48, 48, 13, BUTTON_PALETTES.wood, { shadowY: 3.5, lip: 3.5, strokeW: 2.8 });
     c.add(bg);
 
     const gear = this.add.graphics();
-    gear.fillStyle(0xfff6e0, 1);
-    for (let i = 0; i < 8; i += 1) {
-      const a = (i * Math.PI) / 4;
-      gear.fillCircle(Math.cos(a) * 10, Math.sin(a) * 10, 2.9);
-    }
-    gear.fillCircle(0, 0, 8.8);
-    gear.fillStyle(0xa86732, 1);
-    gear.fillCircle(0, 0, 4.1);
+    drawGearIcon(gear, 0xa8642d);
     c.add(gear);
 
-    const hit = this.add.circle(0, 0, 30, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+    const hit = this.add.rectangle(0, 0, 58, 58, 0x000000, 0.001).setInteractive({ useHandCursor: true });
     hit.on('pointerdown', () => this.tweens.add({ targets: c, scale: 0.9, duration: 75, yoyo: true }));
     hit.on('pointerup', onClick);
     c.add(hit);
@@ -420,6 +446,65 @@ export class HomeScene extends Phaser.Scene {
     });
     this.cardsGroup.add(vCard);
 
+    if (giftCount > 0 && this.textures.exists('icon_gift_chest')) {
+      const giftBadge = this.add.container(cw / 2 - 22, -ch / 2 + 12);
+      const giftGlow = this.add
+        .image(0, 0, ASSET_KEYS.glow)
+        .setDisplaySize(96, 96)
+        .setTint(0xffe066)
+        .setAlpha(0.65)
+        .setBlendMode('ADD');
+      giftBadge.add(giftGlow);
+
+      const giftRing = this.add.graphics();
+      giftRing.fillStyle(0x4a260c, 1);
+      giftRing.fillCircle(0, 2, 26);
+      giftRing.fillStyle(0xffdf6b, 1);
+      giftRing.fillCircle(0, 0, 25);
+      giftRing.lineStyle(3, 0x6b3204, 1);
+      giftRing.strokeCircle(0, 0, 25);
+      giftBadge.add(giftRing);
+
+      const giftIcon = this.add.image(0, -1, 'icon_gift_chest').setDisplaySize(36, 38);
+      giftBadge.add(giftIcon);
+
+      const spark = this.add
+        .image(20, -18, ASSET_KEYS.sparkle)
+        .setDisplaySize(22, 22)
+        .setTint(0xfff6b0)
+        .setBlendMode('ADD');
+      giftBadge.add(spark);
+
+      vCard.add(giftBadge);
+
+      this.tweens.add({
+        targets: giftBadge,
+        scale: { from: 0.94, to: 1.1 },
+        y: { from: -ch / 2 + 12, to: -ch / 2 + 6 },
+        duration: 740,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
+      });
+      this.tweens.add({
+        targets: giftGlow,
+        alpha: { from: 0.35, to: 0.85 },
+        duration: 680,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
+      });
+      this.tweens.add({
+        targets: spark,
+        angle: 180,
+        alpha: { from: 0.35, to: 1 },
+        scale: { from: 0.7, to: 1.15 },
+        duration: 900,
+        yoyo: true,
+        repeat: -1,
+      });
+    }
+
     const flameKey = this.textures.exists('icon_flame') ? 'icon_flame' : ASSET_KEYS.star;
     const dCard = this._createCompactFeatureCard({
       x: offsetX,
@@ -543,7 +628,8 @@ export class HomeScene extends Phaser.Scene {
     const headerBottom = topY + 32;
     if (this.crest) this.crest.setPosition(VIEWPORT.hudLeft + 38, topY);
     if (this.playerNameText) this.playerNameText.setPosition(VIEWPORT.hudLeft + 60, topY);
-    if (this.livesPill) this.livesPill.setPosition(VIEWPORT.hudRight - 166, topY);
+    if (this.livesPill) this.livesPill.setPosition(VIEWPORT.hudRight - 220, topY);
+    if (this.shopBtn) this.shopBtn.setPosition(VIEWPORT.hudRight - 110, topY);
     if (this.settingsBtn) this.settingsBtn.setPosition(VIEWPORT.hudRight - 50, topY);
 
     // Compact cards anchored near bottom with safe-area padding

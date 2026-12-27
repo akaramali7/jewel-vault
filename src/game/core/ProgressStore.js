@@ -36,22 +36,32 @@ export function getMapChestRewards(levelId) {
   return { ...base };
 }
 
+export const MAX_UNLIMITED_HEARTS_MS = 24 * 60 * 60 * 1000; // sanity cap (24h)
+
 export function formatLifeCountdown(ms) {
   const totalSec = Math.max(0, Math.ceil(ms / 1000));
-  const mins = Math.floor(totalSec / 60);
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
   const secs = totalSec % 60;
+  if (hours > 0) {
+    return `${hours}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 const DEFAULT_LIVES = {
   count: MAX_LIVES,
   nextRefillAt: null,
+  unlimitedUntil: null,
 };
 
 const DEFAULT_BOOSTERS = {
   hammer: 2,
   shuffle: 2,
   freeSwap: 2,
+  lineLaser: 0,
+  bomb: 0,
+  colorOrb: 0,
 };
 
 const DEFAULT_VILLAGE = {
@@ -180,6 +190,9 @@ export class ProgressStore {
               hammer: Math.max(0, Number(rawBoosters.hammer) || 0),
               shuffle: Math.max(0, Number(rawBoosters.shuffle) || 0),
               freeSwap: Math.max(0, Number(rawBoosters.freeSwap) || 0),
+              lineLaser: Math.max(0, Number(rawBoosters.lineLaser) || 0),
+              bomb: Math.max(0, Number(rawBoosters.bomb) || 0),
+              colorOrb: Math.max(0, Number(rawBoosters.colorOrb) || 0),
             }
           : { ...DEFAULT_BOOSTERS };
         const tutorialsSeen =
@@ -211,9 +224,14 @@ export class ProgressStore {
           rawLives && typeof rawLives.nextRefillAt === 'number' && Number.isFinite(rawLives.nextRefillAt)
             ? rawLives.nextRefillAt
             : null;
+        const rawUnlimited =
+          rawLives && typeof rawLives.unlimitedUntil === 'number' && Number.isFinite(rawLives.unlimitedUntil) && rawLives.unlimitedUntil > 0
+            ? rawLives.unlimitedUntil
+            : null;
         const lives = {
           count: rawCount,
           nextRefillAt: rawCount >= MAX_LIVES ? null : rawNext,
+          unlimitedUntil: rawUnlimited,
         };
 
         const claimedChests = {};
@@ -285,6 +303,26 @@ export class ProgressStore {
       changed = true;
     }
 
+    if (lives.unlimitedUntil !== null && lives.unlimitedUntil !== undefined) {
+      if (typeof lives.unlimitedUntil !== 'number' || !Number.isFinite(lives.unlimitedUntil) || lives.unlimitedUntil <= now) {
+        lives.unlimitedUntil = null;
+        changed = true;
+      } else {
+        if (lives.unlimitedUntil > now + MAX_UNLIMITED_HEARTS_MS) {
+          lives.unlimitedUntil = now + MAX_UNLIMITED_HEARTS_MS;
+          changed = true;
+        }
+        if (lives.count !== MAX_LIVES) {
+          lives.count = MAX_LIVES;
+          changed = true;
+        }
+        if (lives.nextRefillAt !== null) {
+          lives.nextRefillAt = null;
+          changed = true;
+        }
+      }
+    }
+
     if (lives.count >= MAX_LIVES) {
       if (lives.nextRefillAt !== null) {
         lives.nextRefillAt = null;
@@ -314,16 +352,23 @@ export class ProgressStore {
 
   getLivesState(now = Date.now()) {
     this._syncLives(now);
-    const { count, nextRefillAt } = this.data.lives;
-    const isFull = count >= MAX_LIVES;
+    const { count, nextRefillAt, unlimitedUntil } = this.data.lives;
+    const isUnlimited = typeof unlimitedUntil === 'number' && unlimitedUntil > now;
+    const unlimitedMsLeft = isUnlimited ? Math.max(0, unlimitedUntil - now) : 0;
+    const isFull = isUnlimited || count >= MAX_LIVES;
     const msUntilNext = isFull || !nextRefillAt ? 0 : Math.max(0, nextRefillAt - now);
+    const unlimitedLabel = isUnlimited ? formatLifeCountdown(unlimitedMsLeft) : '';
     return {
-      count,
+      count: isUnlimited ? MAX_LIVES : count,
       max: MAX_LIVES,
       isFull,
+      isUnlimited,
+      unlimitedUntil: isUnlimited ? unlimitedUntil : null,
+      unlimitedMsLeft,
+      unlimitedLabel,
       nextRefillAt,
       msUntilNext,
-      label: isFull ? 'FULL' : formatLifeCountdown(msUntilNext),
+      label: isUnlimited ? unlimitedLabel : isFull ? 'FULL' : formatLifeCountdown(msUntilNext),
     };
   }
 
@@ -332,12 +377,16 @@ export class ProgressStore {
   }
 
   hasLives(now = Date.now()) {
-    return this.getLivesCount(now) > 0;
+    const state = this.getLivesState(now);
+    return state.isUnlimited || state.count > 0;
   }
 
   loseLife(now = Date.now()) {
     this._syncLives(now);
     const lives = this.data.lives;
+    if (typeof lives.unlimitedUntil === 'number' && lives.unlimitedUntil > now) {
+      return this.getLivesState(now);
+    }
     if (lives.count > 0) {
       const wasFull = lives.count >= MAX_LIVES;
       lives.count -= 1;
@@ -375,6 +424,27 @@ export class ProgressStore {
       this._save();
     }
     return { added: lives.count - before, state: this.getLivesState(now) };
+  }
+
+  refillLivesFull(now = Date.now()) {
+    this._syncLives(now);
+    const lives = this.data.lives;
+    lives.count = MAX_LIVES;
+    lives.nextRefillAt = null;
+    this._save();
+    return this.getLivesState(now);
+  }
+
+  grantUnlimitedLives(durationMs = 60 * 60 * 1000, now = Date.now()) {
+    this._syncLives(now);
+    const lives = this.data.lives;
+    const safeDuration = Math.max(60 * 1000, Math.min(MAX_UNLIMITED_HEARTS_MS, Math.floor(Number(durationMs) || 60 * 60 * 1000)));
+    const base = typeof lives.unlimitedUntil === 'number' && lives.unlimitedUntil > now ? lives.unlimitedUntil : now;
+    lives.unlimitedUntil = Math.min(now + MAX_UNLIMITED_HEARTS_MS, base + safeDuration);
+    lives.count = MAX_LIVES;
+    lives.nextRefillAt = null;
+    this._save();
+    return this.getLivesState(now);
   }
 
   /* =========================================================

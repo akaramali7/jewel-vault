@@ -165,25 +165,29 @@ export class VillageWorldScene extends Phaser.Scene {
     fitText(worldSub, sw - 28, 10);
     titleSign.add(worldSub);
 
-    // Available Stars Badge (Top Right)
+    // Available Stars Badge (Top Right) - carved oak & gold style
     const starBadge = this.add.container(VIEWPORT.hudRight - 90, 58).setDepth(20);
     this.starBadge = starBadge;
     const pg = this.add.graphics();
-    pg.fillStyle(0x286796, 0.85);
-    pg.fillRoundedRect(-58, -22, 128, 44, 22);
-    pg.lineStyle(2.5, 0xfff2cc, 0.72);
-    pg.strokeRoundedRect(-58, -22, 128, 44, 22);
+    pg.fillStyle(0x2d1407, 0.56);
+    pg.fillRoundedRect(-60, -21, 130, 44, 22);
+    pg.fillStyle(0x5a2810, 0.96);
+    pg.fillRoundedRect(-60, -23, 130, 44, 22);
+    pg.fillGradientStyle(0x8f4620, 0x8f4620, 0x622b11, 0x622b11, 1);
+    pg.fillRoundedRect(-58, -21, 126, 40, 20);
+    pg.lineStyle(2.5, 0xffdfad, 0.9);
+    pg.strokeRoundedRect(-58, -21, 126, 40, 20);
     starBadge.add(pg);
 
-    starBadge.add(this.add.image(-42, 0, ASSET_KEYS.star).setDisplaySize(40, 40));
+    starBadge.add(this.add.image(-38, 0, ASSET_KEYS.star).setDisplaySize(38, 38));
     starBadge.add(
       this.add
         .text(18, 0, String(state.availableStars), {
           fontFamily: FONTS.ui,
           fontSize: '23px',
           fontStyle: '800',
-          color: '#ffffff',
-          stroke: '#1f4e73',
+          color: '#fff9e6',
+          stroke: '#3a1a08',
           strokeThickness: 4,
         })
         .setOrigin(0.5)
@@ -271,52 +275,68 @@ export class VillageWorldScene extends Phaser.Scene {
 
       // Crown floating above completed villages
       if (complete || hasCrown) {
-        const crown = this.add.image(0, -98, `village_crown_${v.id}`).setDisplaySize(54, 54);
+        const crown = this.add.image(0, -100, `village_crown_${v.id}`).setDisplaySize(54, 54);
         node.add(crown);
         this.tweens.add({
           targets: crown,
-          y: -104,
+          y: -106,
           duration: 1200,
           yoyo: true,
           repeat: -1,
           ease: 'Sine.easeInOut',
         });
       } else if (!unlocked) {
-        // Subtle padlock silhouette icon over locked realm
-        const lock = this.add.image(0, -18, ASSET_KEYS.padlock).setDisplaySize(44, 44).setAlpha(0.86);
+        // Subtle padlock resting gently on the misty island silhouette
+        const lock = this.add.image(0, -24, ASSET_KEYS.padlock).setDisplaySize(40, 40).setAlpha(0.84);
         node.add(lock);
       }
 
-      // Nameplate Banner below medallion
-      const pw = 230;
-      const ph = 58;
+      // Compute unlock progress for locked kingdoms from previous village
+      const prevVillage = idx > 0 ? VILLAGES[idx - 1] : null;
+      const prevDone = prevVillage ? getVillageCompletedSteps(prevVillage.id, state.buildings) : 0;
+      const prevTotal = prevVillage ? getVillageTotalSteps(prevVillage.id) : 1;
+      const barRatio = unlocked ? (totalSteps > 0 ? doneSteps / totalSteps : 0) : prevTotal > 0 ? prevDone / prevTotal : 0;
+
+      // Carved oak & gold Nameplate Banner below medallion
+      const pw = 238;
+      const ph = 70;
       const plaque = this.add.graphics();
-      plaque.fillStyle(0x1a0e05, 0.52);
-      plaque.fillRoundedRect(-pw / 2, 58, pw, ph, 15);
-      plaque.fillStyle(unlocked ? 0x5c300f : 0x263142, 1);
-      plaque.fillRoundedRect(-pw / 2, 54, pw, ph, 14);
-      plaque.fillStyle(unlocked ? 0xfbf1de : 0x313f54, 1);
-      plaque.fillRoundedRect(-pw / 2 + 4, 58, pw - 8, ph - 8, 11);
-      plaque.lineStyle(2, unlocked ? v.bannerColor : 0x62748f, 0.9);
-      plaque.strokeRoundedRect(-pw / 2 + 4, 58, pw - 8, ph - 8, 11);
+      plaque.fillStyle(0x1a0e05, 0.56);
+      plaque.fillRoundedRect(-pw / 2, 58, pw, ph, 16);
+      plaque.fillStyle(unlocked ? 0x522a0d : 0x3f2a19, 1);
+      plaque.fillRoundedRect(-pw / 2, 53, pw, ph, 15);
+      plaque.fillGradientStyle(
+        unlocked ? 0x9c6231 : 0x624d3b,
+        unlocked ? 0x9c6231 : 0x624d3b,
+        unlocked ? 0x70421c : 0x453427,
+        unlocked ? 0x70421c : 0x453427,
+        1
+      );
+      plaque.fillRoundedRect(-pw / 2 + 3, 56, pw - 6, ph - 6, 13);
+      plaque.fillStyle(unlocked ? 0xfbf1de : 0xe9e1d5, unlocked ? 1 : 0.94);
+      plaque.fillRoundedRect(-pw / 2 + 7, 60, pw - 14, ph - 14, 10);
+      plaque.lineStyle(2, unlocked ? 0xffdfad : 0xd3c1a2, 0.9);
+      plaque.strokeRoundedRect(-pw / 2 + 3, 56, pw - 6, ph - 6, 13);
       node.add(plaque);
 
       const vName = getVillageField(v.id, 'name', v.name);
-      const titleLabel = unlocked ? vName : t('villageWorld.lockedName', { name: vName });
       const nodeTitle = this.add
-        .text(0, 74, titleLabel, {
+        .text(0, 74, vName, {
           fontFamily: FONTS.display,
           fontSize: '19px',
           fontStyle: '700',
-          color: unlocked ? '#44220a' : '#dce7f7',
+          color: unlocked ? '#44220a' : '#4a3d33',
         })
         .setOrigin(0.5);
-      fitText(nodeTitle, pw - 22, 13);
+      fitText(nodeTitle, pw - 26, 13);
       node.add(nodeTitle);
 
       let subText = t('villageWorld.completePrev');
-      let subColor = '#9cb1cc';
-      if (unlocked) {
+      let subColor = '#6e5844';
+      if (!unlocked && prevVillage) {
+        const prevName = getVillageField(prevVillage.id, 'name', prevVillage.name);
+        subText = t('villageWorld.prevProgress', { name: prevName, done: prevDone, total: prevTotal });
+      } else if (unlocked) {
         if (giftReady) {
           subText = t('villageWorld.giftReady');
           subColor = '#b85a00';
@@ -333,26 +353,52 @@ export class VillageWorldScene extends Phaser.Scene {
       }
 
       const nodeSub = this.add
-        .text(0, 97, subText, {
+        .text(0, 95, subText, {
           fontFamily: FONTS.ui,
-          fontSize: '13.5px',
+          fontSize: '12.5px',
           fontStyle: '800',
           color: subColor,
         })
         .setOrigin(0.5);
-      fitText(nodeSub, pw - 20, 10);
+      fitText(nodeSub, pw - 24, 10);
       node.add(nodeSub);
 
-      // Bouncing Daily Free Gift Chest badge on completed villages with unclaimed daily gift
+      // Compact wood-rimmed progress bar along bottom of plaque
+      const barW = pw - 42;
+      const barH = 8;
+      const barY = 109;
+      const pb = this.add.graphics();
+      pb.fillStyle(unlocked ? 0xd9c29c : 0xcabfaf, 1);
+      pb.fillRoundedRect(-barW / 2, barY - barH / 2, barW, barH, 4);
+      const fillW = Math.max(0, Math.min(barW, Math.round(barW * barRatio)));
+      if (fillW > 0) {
+        pb.fillStyle(complete ? 0x26b557 : unlocked ? 0xf2b42c : 0x7c97b3, 1);
+        pb.fillRoundedRect(-barW / 2, barY - barH / 2, Math.max(8, fillW), barH, 4);
+      }
+      pb.lineStyle(1.5, 0x6b4522, 0.5);
+      pb.strokeRoundedRect(-barW / 2, barY - barH / 2, barW, barH, 4);
+      node.add(pb);
+
+      // Bouncing Daily Free Gift Chest badge cleanly offset so it never overlaps crown or plaque
       if (giftReady) {
-        const chestBadge = this.add.container(88, -56);
+        const chestBadge = this.add.container(98, -62);
+        const cGlow = this.add
+          .image(0, 0, ASSET_KEYS.glow)
+          .setDisplaySize(86, 86)
+          .setTint(0xffe066)
+          .setAlpha(0.55)
+          .setBlendMode('ADD');
+        chestBadge.add(cGlow);
+
         const cg = this.add.graphics();
-        cg.fillStyle(0xffe169, 1);
-        cg.fillCircle(0, 0, 27);
-        cg.lineStyle(3, 0x803d00, 1);
-        cg.strokeCircle(0, 0, 27);
+        cg.fillStyle(0x4a260c, 1);
+        cg.fillCircle(0, 2, 27);
+        cg.fillStyle(0xffdf6b, 1);
+        cg.fillCircle(0, 0, 26);
+        cg.lineStyle(3, 0x6b3204, 1);
+        cg.strokeCircle(0, 0, 26);
         chestBadge.add(cg);
-        chestBadge.add(this.add.image(0, -1, 'icon_gift_chest').setDisplaySize(38, 40));
+        chestBadge.add(this.add.image(0, -1, 'icon_gift_chest').setDisplaySize(36, 38));
         node.add(chestBadge);
 
         this.tweens.add({

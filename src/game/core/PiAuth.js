@@ -1,4 +1,10 @@
 import { PI_CONFIG } from '../config/gameConfig.js';
+import {
+  getHeartItemById,
+  getShopItemById,
+  UNLIMITED_HEARTS_DURATION_MS,
+} from '../config/shopConfig.js';
+import { progressStore } from './ProgressStore.js';
 import { t } from '../i18n/index.js';
 
 const USER_STORAGE_KEY = 'jewel_vault_pi_user_v1';
@@ -26,6 +32,12 @@ function formatPaymentError(err, fallbackKey = 'piErrors.paymentFailed', httpSta
   }
   if (lower.includes('cancel')) {
     return t('piErrors.paymentCancelled');
+  }
+  if (code === 'invalid_item') {
+    return t('shop.invalidItem');
+  }
+  if (code === 'invalid_amount' || code === 'item_mismatch') {
+    return t('shop.invalidAmount');
   }
   if (
     status === 404 ||
@@ -257,12 +269,44 @@ class PiAuthService {
     }
   }
 
+  grantRecoveredShopPayment(paymentId, grant) {
+    if (!paymentId || !grant || !grant.type) return null;
+    if (this.hasGrantedPayment(paymentId)) return null;
+
+    if (grant.type === 'shop_pack') {
+      const item = getShopItemById(grant.id);
+      if (!item) return null;
+      progressStore.addBooster(item.boosterKey, item.packSize);
+      this.markPaymentGranted(paymentId);
+      this._notify();
+      return { itemId: item.id, boosterKey: item.boosterKey, quantity: item.packSize, paymentId };
+    }
+
+    if (grant.type === 'hearts') {
+      const heartItem = getHeartItemById(grant.id);
+      if (!heartItem) return null;
+      if (heartItem.id === 'fullHearts') {
+        progressStore.refillLivesFull();
+      } else if (heartItem.id === 'unlimitedHearts1h') {
+        progressStore.grantUnlimitedLives(grant.durationMs || heartItem.durationMs || UNLIMITED_HEARTS_DURATION_MS);
+      } else {
+        return null;
+      }
+      this.markPaymentGranted(paymentId);
+      this._notify();
+      return { itemId: heartItem.id, type: 'hearts', paymentId };
+    }
+
+    return null;
+  }
+
   handleIncompletePayment(payment) {
     if (!payment || typeof payment !== 'object') return;
     const record = {
       identifier: typeof payment.identifier === 'string' ? payment.identifier.slice(0, 160) : '',
       amount: typeof payment.amount === 'number' ? payment.amount : null,
       memo: typeof payment.memo === 'string' ? payment.memo.slice(0, 200) : '',
+      metadata: payment.metadata && typeof payment.metadata === 'object' ? { ...payment.metadata } : {},
       status: payment.status && typeof payment.status === 'object' ? { ...payment.status } : {},
       recordedAt: new Date().toISOString(),
     };
@@ -279,11 +323,13 @@ class PiAuthService {
       })
         .then((res) => (res.ok ? readJsonSafe(res) : null))
         .then((data) => {
-          if (
-            data &&
-            data.success &&
-            (data.status === 'completed' || data.status === 'cancelled' || data.status === 'not_found')
-          ) {
+          if (!data || !data.success) return;
+          if (data.status === 'completed') {
+            if (data.grant && (data.grant.type === 'shop_pack' || data.grant.type === 'hearts')) {
+              this.grantRecoveredShopPayment(data.paymentId || record.identifier, data.grant);
+            }
+            this.clearIncompletePayment();
+          } else if (data.status === 'cancelled' || data.status === 'not_found') {
             this.clearIncompletePayment();
           }
         })
@@ -344,10 +390,18 @@ class PiAuthService {
           onReadyForServerApproval: async (paymentId) => {
             if (settled) return;
             try {
+              const approveBody = {
+                paymentId,
+                itemId:
+                  paymentData?.metadata?.itemId ||
+                  (paymentData?.metadata?.type === 'extra_moves' ? 'extra_moves' : ''),
+                amount: paymentData?.amount,
+                metadata: paymentData?.metadata || {},
+              };
               const res = await fetch(approveEndpoint, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ paymentId }),
+                body: JSON.stringify(approveBody),
               });
               const data = await readJsonSafe(res);
               if (!res.ok || data?.success === false) {

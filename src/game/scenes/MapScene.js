@@ -5,10 +5,25 @@ import { progressStore, MAP_CHEST_LEVELS } from '../core/ProgressStore.js';
 import { getLocalDateKey } from '../config/dailyConfig.js';
 import { getNextAffordableBuilding } from '../config/villageConfig.js';
 import { openDailyChallengeModal } from '../ui/DailyChallengeModal.js';
+import { openShopModal } from '../ui/ShopModal.js';
 import { createLivesPill, openOutOfHeartsModal } from '../ui/LivesUi.js';
 import { ensureMapChestTextures, openChestRewardModal } from '../ui/ChestRewardModal.js';
 import { soundManager } from '../assets/SoundManager.js';
 import { fitText, getChapterTitle, t } from '../i18n/index.js';
+import {
+  BUTTON_PALETTES,
+  createNewBadge,
+  createStarMedallion,
+  drawBackArrowIcon,
+  drawBevelButton,
+  drawCartIcon,
+  drawCheckIcon,
+  drawClockIcon,
+  drawFlameIcon,
+  drawNoteIcon,
+  drawNotchedPlaque,
+  drawSpeakerIcon,
+} from '../ui/ButtonArt.js';
 import {
   ensureMapSpriteTextures,
   generateMeadowMapChunks,
@@ -76,6 +91,7 @@ export class MapScene extends Phaser.Scene {
     this.starPill = null;
     this.villageBadge = null;
     this.dailyBadge = null;
+    this.shopBadge = null;
     this.bottomBanner = null;
     this.livesPill = null;
     this.muteBtn = null;
@@ -126,6 +142,10 @@ export class MapScene extends Phaser.Scene {
     this.scale.on(Phaser.Scale.Events.RESIZE, this._layout, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.scale.off(Phaser.Scale.Events.RESIZE, this._layout, this);
+      if (this.dailyTimerId) {
+        window.clearInterval(this.dailyTimerId);
+        this.dailyTimerId = null;
+      }
       this.activeNodeMap.clear();
       this.nodePool = [];
       this.freeSlots = [];
@@ -785,27 +805,18 @@ export class MapScene extends Phaser.Scene {
 
   _buildTopBar() {
     const row1Y = VIEWPORT.safeTop + 56;
-    const row2Y = VIEWPORT.safeTop + 114;
+    const row2Y = VIEWPORT.safeTop + 118;
 
-    const backBtn = this.add.container(VIEWPORT.hudLeft + 58, row1Y).setDepth(22);
+    // 1. Back button — chunky beveled wooden rounded square
+    const backBtn = this.add.container(VIEWPORT.hudLeft + 54, row1Y).setDepth(22);
     this.backBtn = backBtn;
     const bBg = this.add.graphics();
-    bBg.fillStyle(0x47250b, 0.55);
-    bBg.fillRoundedRect(-30, -24, 60, 56, 16);
-    bBg.fillStyle(0x592e0f, 1);
-    bBg.fillRoundedRect(-30, -28, 60, 56, 16);
-    bBg.fillGradientStyle(0xc98443, 0xc98443, 0x995d27, 0x995d27, 1);
-    bBg.fillRoundedRect(-27, -25, 54, 50, 14);
-    bBg.fillStyle(0xffdfaa, 0.25);
-    bBg.fillRoundedRect(-22, -21, 44, 14, 8);
+    drawBevelButton(bBg, 58, 54, 15, BUTTON_PALETTES.wood, { shadowY: 4, lip: 4, strokeW: 3 });
     backBtn.add(bBg);
 
     const arrow = this.add.graphics();
-    arrow.fillStyle(0xfffdf2, 1);
-    arrow.fillTriangle(-14, 0, -2, -12, -2, 12);
-    arrow.fillRoundedRect(-4, -5, 18, 10, 4);
-    arrow.lineStyle(2.5, 0x592e0f, 0.9);
-    arrow.strokeRect(-2, -5, 16, 10);
+    drawBackArrowIcon(arrow);
+    arrow.setPosition(0, -1);
     backBtn.add(arrow);
 
     const bHit = this.add.rectangle(0, 0, 68, 64, 0x000000, 0.001).setInteractive({ useHandCursor: true });
@@ -817,69 +828,55 @@ export class MapScene extends Phaser.Scene {
     });
     backBtn.add(bHit);
 
+    // 2. LEVELS plaque — notched wooden signpost matching the reference
     const titleSign = this.add.container(VIEWPORT.centerX, row1Y).setDepth(21);
     this.titleSign = titleSign;
-    const sw = 264;
+    const sw = 286;
     const sh = 64;
     const sg = this.add.graphics();
-    sg.fillStyle(0x3b1e0a, 0.45);
-    sg.fillRoundedRect(-sw / 2, -sh / 2 + 6, sw, sh, 16);
-    sg.fillStyle(0x522a0d, 1);
-    sg.fillRoundedRect(-sw / 2, -sh / 2, sw, sh, 16);
-    sg.fillGradientStyle(0xc57f3d, 0xc57f3d, 0x915422, 0x915422, 1);
-    sg.fillRoundedRect(-sw / 2 + 4, -sh / 2 + 4, sw - 8, sh - 8, 13);
-    sg.lineStyle(2, 0x6e3b14, 0.35);
-    sg.lineBetween(-sw / 2 + 12, 10, sw / 2 - 12, 10);
-    sg.fillStyle(0xffe5b8, 0.24);
-    sg.fillRoundedRect(-sw / 2 + 14, -sh / 2 + 7, sw - 28, 14, 7);
-    [-sw / 2 + 22, sw / 2 - 22].forEach((rx) => {
-      sg.fillStyle(0x522a0d, 1);
-      sg.fillCircle(rx, 0, 5.5);
-      sg.fillStyle(0xd9b382, 1);
-      sg.fillCircle(rx - 0.6, -0.6, 3.6);
-    });
+    drawNotchedPlaque(sg, sw, sh, BUTTON_PALETTES.wood);
     titleSign.add(sg);
 
     const levelsTitle = this.add
-      .text(0, -1, t('common.levelUpper'), {
+      .text(0, -2, t('common.levelUpper'), {
         fontFamily: FONTS.ui,
         fontSize: '36px',
         fontStyle: '800',
         color: '#fff8e7',
-        stroke: '#522a0d',
-        strokeThickness: 6,
+        stroke: '#3e1e08',
+        strokeThickness: 6.5,
       })
       .setOrigin(0.5);
-    fitText(levelsTitle, sw - 54, 18);
+    fitText(levelsTitle, sw - 74, 18);
     titleSign.add(levelsTitle);
 
-    const starPill = this.add.container(VIEWPORT.hudRight - 92, row1Y).setDepth(21);
+    // 3. Stars pill — beveled wood pill with overlapping glossy gold star medallion
+    const starPill = this.add.container(VIEWPORT.hudRight - 90, row1Y).setDepth(21);
     this.starPill = starPill;
     const pg = this.add.graphics();
-    pg.fillStyle(0x286796, 0.72);
-    pg.fillRoundedRect(-58, -20, 128, 40, 20);
-    pg.lineStyle(2.5, 0xfff2cc, 0.55);
-    pg.strokeRoundedRect(-58, -20, 128, 40, 20);
+    pg.setPosition(8, 0);
+    drawBevelButton(pg, 134, 42, 21, BUTTON_PALETTES.wood, { shadowY: 3.5, lip: 3, strokeW: 2.8 });
     starPill.add(pg);
-    starPill.add(this.add.image(-50, 0, ASSET_KEYS.star).setDisplaySize(44, 44));
-    starPill.add(
-      this.add
-        .text(14, 0, `${progressStore.getTotalStars()}/${TOTAL_LEVELS * 3}`, {
-          fontFamily: FONTS.ui,
-          fontSize: '21px',
-          fontStyle: '800',
-          color: '#ffffff',
-          stroke: '#1f4e73',
-          strokeThickness: 4,
-        })
-        .setOrigin(0.5)
-    );
+    starPill.add(createStarMedallion(this, -48, -1, 24));
+    const starTxt = this.add
+      .text(18, -1, `${progressStore.getTotalStars()}/${TOTAL_LEVELS * 3}`, {
+        fontFamily: FONTS.ui,
+        fontSize: '20px',
+        fontStyle: '800',
+        color: '#fff9ea',
+        stroke: '#3e1e08',
+        strokeThickness: 4.5,
+      })
+      .setOrigin(0.5);
+    fitText(starTxt, 92, 13);
+    starPill.add(starTxt);
 
-    this.musicBtn = this._createMiniAudioButton(VIEWPORT.hudRight - 102, row2Y, () => {
+    // 4. Audio square buttons (right side of row 2)
+    this.musicBtn = this._createMiniAudioButton(0, row2Y, () => {
       this.soundMgr.toggleMusic();
       this._refreshAudioIcons();
     });
-    this.muteBtn = this._createMiniAudioButton(VIEWPORT.hudRight - 48, row2Y, () => {
+    this.muteBtn = this._createMiniAudioButton(0, row2Y, () => {
       this.soundMgr.toggleMute();
       this._refreshAudioIcons();
     });
@@ -897,94 +894,214 @@ export class MapScene extends Phaser.Scene {
       ) || progressStore.getAvailableVillageGiftCount() > 0;
     const dailyStatus = progressStore.getDailyStatus(getLocalDateKey());
 
-    const makeTopBadge = (x, y, w, h, topCol, botCol, iconKey, labelStr, hasAlert, onTap) => {
-      const btn = this.add.container(x, y).setDepth(22);
-      const bg = this.add.graphics();
-      bg.fillStyle(0x2a1606, 0.52);
-      bg.fillRoundedRect(-w / 2, -h / 2 + 4, w, h, 14);
-      bg.fillStyle(0x47250b, 1);
-      bg.fillRoundedRect(-w / 2, -h / 2, w, h, 14);
-      bg.fillGradientStyle(topCol, topCol, botCol, botCol, 1);
-      bg.fillRoundedRect(-w / 2 + 2.5, -h / 2 + 2.5, w - 5, h - 5, 12);
-      bg.lineStyle(2, 0xffe4a8, 0.85);
-      bg.strokeRoundedRect(-w / 2 + 2.5, -h / 2 + 2.5, w - 5, h - 5, 12);
-      btn.add(bg);
+    // 5. Village button — beveled wooden pill with icon
+    const villageW = 132;
+    const badgeH = 46;
+    const villageBtn = this.add.container(0, row2Y).setDepth(22);
+    const vBg = this.add.graphics();
+    drawBevelButton(vBg, villageW, badgeH, 16, BUTTON_PALETTES.wood, { shadowY: 3.5, lip: 3, strokeW: 2.8 });
+    villageBtn.add(vBg);
+    const villageIconKey = this.textures.exists('village_fountain_3') ? 'village_fountain_3' : ASSET_KEYS.star;
+    villageBtn.add(this.add.image(-villageW / 2 + 24, -1, villageIconKey).setDisplaySize(28, 28));
+    const vLbl = this.add
+      .text(13, -1, t('map.village'), {
+        fontFamily: FONTS.ui,
+        fontSize: '18px',
+        fontStyle: '800',
+        color: '#fff9ea',
+        stroke: '#3e1e08',
+        strokeThickness: 4,
+      })
+      .setOrigin(0.5);
+    fitText(vLbl, villageW - 50, 11);
+    villageBtn.add(vLbl);
+    if (canBuild) {
+      const dot = this.add.circle(villageW / 2 - 4, -badgeH / 2 + 4, 7, 0xffdf40).setStrokeStyle(2.2, 0x3e1e08);
+      villageBtn.add(dot);
+      this.tweens.add({
+        targets: dot,
+        scale: { from: 0.9, to: 1.24 },
+        duration: 650,
+        yoyo: true,
+        repeat: -1,
+      });
+    }
+    const vHit = this.add.rectangle(0, 0, villageW + 6, badgeH + 6, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+    vHit.on('pointerdown', () => this.tweens.add({ targets: villageBtn, scale: 0.92, duration: 70, yoyo: true }));
+    vHit.on('pointerup', () => {
+      this.soundMgr.unlock();
+      this.soundMgr.playSelect();
+      this.scene.start('VillageWorldScene', { returnScene: 'MapScene' });
+    });
+    villageBtn.add(vHit);
+    this.villageBadge = villageBtn;
 
-      btn.add(this.add.image(-w / 2 + 22, 0, iconKey).setDisplaySize(26, 26));
-      const badgeLbl = this.add
-        .text(12, 0, labelStr, {
-          fontFamily: FONTS.ui,
-          fontSize: '16px',
-          fontStyle: '800',
-          color: '#fff9ea',
-          stroke: '#3a1e08',
-          strokeThickness: 3,
-        })
-        .setOrigin(0.5);
-      fitText(badgeLbl, w - 50, 11);
-      btn.add(badgeLbl);
+    // 6. Daily button — emerald-green pill with gold trim, flame, check mark & timer pill beneath
+    const dailyW = 132;
+    const dailyBtn = this.add.container(0, row2Y).setDepth(22);
+    const dBg = this.add.graphics();
+    drawBevelButton(dBg, dailyW, badgeH, 16, BUTTON_PALETTES.emerald, { shadowY: 3.5, lip: 3, strokeW: 2.6 });
+    dailyBtn.add(dBg);
 
-      if (hasAlert) {
-        const dot = this.add.circle(w / 2 - 4, -h / 2 + 4, 7, 0xffdf40).setStrokeStyle(2, 0x47250b);
-        btn.add(dot);
-        this.tweens.add({
-          targets: dot,
-          scale: { from: 0.9, to: 1.25 },
-          duration: 650,
-          yoyo: true,
-          repeat: -1,
-        });
-      }
+    const flameG = this.add.graphics();
+    drawFlameIcon(flameG);
+    flameG.setPosition(-dailyW / 2 + 23, -1).setScale(0.9);
+    dailyBtn.add(flameG);
 
-      const hit = this.add.rectangle(0, 0, w + 6, h + 6, 0x000000, 0.001).setInteractive({ useHandCursor: true });
-      hit.on('pointerdown', () => this.tweens.add({ targets: btn, scale: 0.92, duration: 70, yoyo: true }));
-      hit.on('pointerup', onTap);
-      btn.add(hit);
-      return btn;
+    const dLblText = t('map.daily');
+    const dLbl = this.add
+      .text(dailyStatus.completedToday ? -2 : 12, -1, dLblText, {
+        fontFamily: FONTS.ui,
+        fontSize: '18px',
+        fontStyle: '800',
+        color: '#fff9ea',
+        stroke: '#113a1c',
+        strokeThickness: 4,
+      })
+      .setOrigin(0.5);
+    fitText(dLbl, dailyStatus.completedToday ? dailyW - 72 : dailyW - 50, 11);
+    dailyBtn.add(dLbl);
+
+    if (dailyStatus.completedToday) {
+      const chkG = this.add.graphics();
+      drawCheckIcon(chkG);
+      chkG.setPosition(dailyW / 2 - 21, -1).setScale(0.95);
+      dailyBtn.add(chkG);
+    }
+
+    // Small dark-brown countdown pill tucked beneath Daily (matching reference)
+    const timerPill = this.add.container(0, badgeH / 2 + 10);
+    const tpBg = this.add.graphics();
+    tpBg.fillStyle(0x211004, 0.55);
+    tpBg.fillRoundedRect(-41, -10, 82, 22, 11);
+    tpBg.fillStyle(0x46230d, 1);
+    tpBg.fillRoundedRect(-41, -11, 82, 22, 11);
+    tpBg.lineStyle(1.8, 0xd8a86a, 0.72);
+    tpBg.strokeRoundedRect(-41, -11, 82, 22, 11);
+    timerPill.add(tpBg);
+    const clk = this.add.graphics();
+    drawClockIcon(clk);
+    clk.setPosition(-25, 0);
+    timerPill.add(clk);
+    const timerLbl = this.add
+      .text(8, 0, '', {
+        fontFamily: FONTS.ui,
+        fontSize: '13px',
+        fontStyle: '800',
+        color: '#fff7e0',
+      })
+      .setOrigin(0.5);
+    timerPill.add(timerLbl);
+    const updateDailyCountdown = () => {
+      if (!timerLbl.scene || !timerLbl.active) return;
+      const now = new Date();
+      const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
+      const diffSec = Math.max(0, Math.floor((nextMidnight.getTime() - now.getTime()) / 1000));
+      const hrs = Math.floor(diffSec / 3600);
+      const mins = Math.floor((diffSec % 3600) / 60);
+      const secs = diffSec % 60;
+      timerLbl.setText(
+        hrs > 0
+          ? `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}`
+          : `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+      );
     };
+    updateDailyCountdown();
+    this.dailyTimerId = window.setInterval(updateDailyCountdown, 1000);
+    dailyBtn.add(timerPill);
 
-    const villageIcon = this.textures.exists('village_fountain_3') ? 'village_fountain_3' : ASSET_KEYS.star;
-    this.villageBadge = makeTopBadge(
-      VIEWPORT.hudLeft + 92,
-      row2Y,
-      128,
-      42,
-      0xc98443,
-      0x8f521e,
-      villageIcon,
-      t('map.village'),
-      canBuild,
-      () => {
-        this.soundMgr.unlock();
-        this.soundMgr.playSelect();
-        this.scene.start('VillageWorldScene', { returnScene: 'MapScene' });
-      }
-    );
+    const dHit = this.add.rectangle(0, 0, dailyW + 6, badgeH + 6, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+    dHit.on('pointerdown', () => this.tweens.add({ targets: dailyBtn, scale: 0.92, duration: 70, yoyo: true }));
+    dHit.on('pointerup', () => {
+      this.soundMgr.unlock();
+      this.soundMgr.playSelect();
+      openDailyChallengeModal(this);
+    });
+    dailyBtn.add(dHit);
+    this.dailyBadge = dailyBtn;
 
-    const flameIcon = this.textures.exists('icon_flame') ? 'icon_flame' : ASSET_KEYS.star;
-    this.dailyBadge = makeTopBadge(
-      VIEWPORT.hudLeft + 230,
-      row2Y,
-      130,
-      42,
-      dailyStatus.completedToday ? 0x2c8c50 : 0x2d84ad,
-      dailyStatus.completedToday ? 0x1a5c32 : 0x195270,
-      flameIcon,
-      dailyStatus.completedToday ? t('map.dailyDone') : t('map.daily'),
-      !dailyStatus.completedToday,
-      () => {
-        this.soundMgr.unlock();
-        this.soundMgr.playSelect();
-        openDailyChallengeModal(this);
-      }
-    );
+    // 7. SHOP button — glossy golden pill with cart icon & tilted red NEW badge
+    const shopW = 132;
+    const shopBtn = this.add.container(0, row2Y).setDepth(23);
+    const sBg = this.add.graphics();
+    drawBevelButton(sBg, shopW, badgeH, 16, BUTTON_PALETTES.gold, { shadowY: 3.5, lip: 3, strokeW: 2.8 });
+    shopBtn.add(sBg);
 
-    const livesX = Math.round((VIEWPORT.hudLeft + 295 + VIEWPORT.hudRight - 122) / 2);
-    this.livesPill = createLivesPill(this, livesX, row2Y, {
-      width: 138,
-      height: 42,
+    const cartG = this.add.graphics();
+    drawCartIcon(cartG);
+    cartG.setPosition(-shopW / 2 + 27, -1).setScale(0.95);
+    shopBtn.add(cartG);
+
+    const shopLbl = this.add
+      .text(14, -1, t('shop.button').toUpperCase(), {
+        fontFamily: FONTS.ui,
+        fontSize: '19px',
+        fontStyle: '800',
+        color: '#fff9ea',
+        stroke: '#5a3008',
+        strokeThickness: 4.5,
+      })
+      .setOrigin(0.5);
+    fitText(shopLbl, shopW - 54, 12);
+    shopBtn.add(shopLbl);
+
+    const newBadge = createNewBadge(this, shopW / 2 - 12, -badgeH / 2 + 1, t('shop.newBadge'));
+    shopBtn.add(newBadge);
+
+    const sHit = this.add.rectangle(0, 0, shopW + 6, badgeH + 6, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+    sHit.on('pointerdown', () => this.tweens.add({ targets: shopBtn, scale: 0.92, duration: 70, yoyo: true }));
+    sHit.on('pointerup', () => {
+      this.soundMgr.unlock();
+      this.soundMgr.playSelect();
+      openShopModal(this);
+    });
+    shopBtn.add(sHit);
+    this.shopBadge = shopBtn;
+
+    // 8. Lives pill — matching chunky beveled wood pill
+    this.livesPill = createLivesPill(this, 0, row2Y, {
+      width: 122,
+      height: 44,
       depth: 22,
     });
+
+    this._positionRow2();
+  }
+
+  _positionRow2() {
+    const row2Y = VIEWPORT.safeTop + 118;
+    const villageW = 132;
+    const dailyW = 132;
+    const shopW = 132;
+    const livesW = 122;
+    const audioW = 48;
+    const gap = 8;
+    const totalW = villageW + gap + dailyW + gap + shopW + gap + livesW + gap + audioW + gap + audioW;
+    let cursor = Math.round(VIEWPORT.centerX - totalW / 2);
+
+    if (this.villageBadge) {
+      this.villageBadge.setPosition(cursor + villageW / 2, row2Y);
+    }
+    cursor += villageW + gap;
+    if (this.dailyBadge) {
+      this.dailyBadge.setPosition(cursor + dailyW / 2, row2Y);
+    }
+    cursor += dailyW + gap;
+    if (this.shopBadge) {
+      this.shopBadge.setPosition(cursor + shopW / 2, row2Y);
+    }
+    cursor += shopW + gap;
+    if (this.livesPill) {
+      this.livesPill.setPosition(cursor + livesW / 2, row2Y);
+    }
+    cursor += livesW + gap;
+    if (this.musicBtn) {
+      this.musicBtn.setPosition(cursor + audioW / 2, row2Y);
+    }
+    cursor += audioW + gap;
+    if (this.muteBtn) {
+      this.muteBtn.setPosition(cursor + audioW / 2, row2Y);
+    }
   }
 
   _buildBottomBanner() {
@@ -996,41 +1113,25 @@ export class MapScene extends Phaser.Scene {
     this.bottomBanner = banner;
 
     const bg = this.add.graphics();
-    bg.fillStyle(0x3b1e0a, 0.52);
-    bg.fillRoundedRect(-bw / 2, -bh / 2 + 7, bw, bh, 18);
-    bg.fillStyle(0x522a0d, 1);
-    bg.fillRoundedRect(-bw / 2, -bh / 2, bw, bh, 18);
-    bg.fillGradientStyle(0xc57f3d, 0xc57f3d, 0x8e5220, 0x8e5220, 1);
-    bg.fillRoundedRect(-bw / 2 + 4, -bh / 2 + 4, bw - 8, bh - 8, 15);
-    bg.fillStyle(0xffe5b8, 0.2);
-    bg.fillRoundedRect(-bw / 2 + 16, -bh / 2 + 7, bw - 32, 16, 8);
-    bg.lineStyle(2, 0x6b3a12, 0.35);
-    bg.lineBetween(-bw / 2 + 18, 12, bw / 2 - 86, 12);
+    drawBevelButton(bg, bw, bh, 18, BUTTON_PALETTES.wood, { shadowY: 6, lip: 4.5, strokeW: 3.5 });
     banner.add(bg);
 
     this.chapterLabelText = this.add
-      .text(-36, -1, t('common.chapterFull', { n: 1, title: getChapterTitle(1) }), {
+      .text(-36, -2, t('common.chapterFull', { n: 1, title: getChapterTitle(1) }), {
         fontFamily: FONTS.ui,
         fontSize: '25px',
         fontStyle: '800',
         color: '#fff8e7',
-        stroke: '#4e270b',
-        strokeThickness: 5,
+        stroke: '#3e1e08',
+        strokeThickness: 5.5,
       })
       .setOrigin(0.5);
     fitText(this.chapterLabelText, bw - 130, 14);
     banner.add(this.chapterLabelText);
 
-    const playBox = this.add.container(bw / 2 - 44, -1);
+    const playBox = this.add.container(bw / 2 - 44, -2);
     const pb = this.add.graphics();
-    pb.fillStyle(0x0b4c24, 1);
-    pb.fillRoundedRect(-28, -24, 56, 54, 12);
-    pb.fillGradientStyle(0x4be668, 0x4be668, 0x1ba33e, 0x1ba33e, 1);
-    pb.fillRoundedRect(-26, -26, 52, 50, 11);
-    pb.fillStyle(0xffffff, 0.34);
-    pb.fillRoundedRect(-21, -22, 42, 14, 7);
-    pb.lineStyle(2.5, 0x0b4c24, 0.9);
-    pb.strokeRoundedRect(-26, -26, 52, 50, 11);
+    drawBevelButton(pb, 56, 52, 13, BUTTON_PALETTES.greenPlay, { shadowY: 3, lip: 3.5, strokeW: 2.8 });
     playBox.add(pb);
 
     const tri = this.add.graphics();
@@ -1087,20 +1188,15 @@ export class MapScene extends Phaser.Scene {
   _createMiniAudioButton(x, y, onClick) {
     const c = this.add.container(x, y).setDepth(22);
     const bg = this.add.graphics();
-    bg.fillStyle(0x3b1e0a, 0.48);
-    bg.fillCircle(0, 3, 20);
-    bg.fillStyle(0xa86732, 0.94);
-    bg.fillCircle(0, 0, 20);
-    bg.lineStyle(2, 0xffdfad, 0.72);
-    bg.strokeCircle(0, 0, 19);
+    drawBevelButton(bg, 48, 46, 13, BUTTON_PALETTES.wood, { shadowY: 3.5, lip: 3, strokeW: 2.8 });
     c.add(bg);
 
     const icon = this.add.graphics();
-    icon.setScale(0.84);
+    icon.setPosition(0, -1).setScale(0.86);
     c.add(icon);
     c.iconGraphic = icon;
 
-    const hit = this.add.circle(0, 0, 24, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+    const hit = this.add.rectangle(0, 0, 52, 52, 0x000000, 0.001).setInteractive({ useHandCursor: true });
     hit.on('pointerdown', () => this.tweens.add({ targets: c, scale: 0.9, duration: 75, yoyo: true }));
     hit.on('pointerup', onClick);
     c.add(hit);
@@ -1111,52 +1207,18 @@ export class MapScene extends Phaser.Scene {
     if (this.muteBtn) {
       const icon = this.muteBtn.iconGraphic;
       icon.clear();
-      const muted = this.soundMgr.isMuted();
-      icon.fillStyle(0xfff6e0, 1);
-      icon.fillRect(-10, -4.5, 6, 9);
-      icon.fillTriangle(-5, -4.5, 2, -10, 2, 10);
-      icon.fillTriangle(-5, 4.5, 2, 10, -5, -4.5);
-
-      if (muted) {
-        icon.lineStyle(3.2, 0xff9b9b, 1);
-        icon.beginPath();
-        icon.moveTo(6, -6);
-        icon.lineTo(13, 6);
-        icon.moveTo(13, -6);
-        icon.lineTo(6, 6);
-        icon.strokePath();
-      } else {
-        icon.lineStyle(2.6, 0xfff6e0, 1);
-        icon.beginPath();
-        icon.arc(3, 0, 6, -0.75, 0.75);
-        icon.strokePath();
-        icon.beginPath();
-        icon.arc(3, 0, 10.5, -0.7, 0.7);
-        icon.strokePath();
-      }
+      drawSpeakerIcon(icon, this.soundMgr.isMuted());
     }
 
     if (this.musicBtn) {
       const icon = this.musicBtn.iconGraphic;
       icon.clear();
-      const mMuted = this.soundMgr.isMusicMuted();
-      const col = mMuted ? 0xd9c2a8 : 0xfff6e0;
-      icon.fillStyle(col, 1);
-      icon.fillEllipse(-5, 8, 10, 7.5);
-      icon.fillEllipse(7, 5, 10, 7.5);
-      icon.fillRect(-1, -10, 3, 18);
-      icon.fillRect(10, -12, 3, 17);
-      icon.lineStyle(3.5, col, 1);
-      icon.lineBetween(0, -9, 12, -11.5);
-      if (mMuted) {
-        icon.lineStyle(3.2, 0xff9b9b, 1);
-        icon.lineBetween(-11, 10, 11, -10);
-      }
+      drawNoteIcon(icon, this.soundMgr.isMusicMuted());
     }
   }
 
   _scrollTopInset() {
-    return VIEWPORT.safeTop + 144;
+    return VIEWPORT.safeTop + 162;
   }
 
   _scrollBottomInset() {
@@ -1269,21 +1331,13 @@ export class MapScene extends Phaser.Scene {
     }
 
     const row1Y = VIEWPORT.safeTop + 56;
-    const row2Y = VIEWPORT.safeTop + 114;
     if (this.scrollContainer) {
       this.scrollContainer.x = Math.round((VIEWPORT.width - GAME_WIDTH) / 2);
     }
-    if (this.backBtn) this.backBtn.setPosition(VIEWPORT.hudLeft + 58, row1Y);
+    if (this.backBtn) this.backBtn.setPosition(VIEWPORT.hudLeft + 54, row1Y);
     if (this.titleSign) this.titleSign.setPosition(VIEWPORT.centerX, row1Y);
-    if (this.starPill) this.starPill.setPosition(VIEWPORT.hudRight - 92, row1Y);
-    if (this.musicBtn) this.musicBtn.setPosition(VIEWPORT.hudRight - 102, row2Y);
-    if (this.muteBtn) this.muteBtn.setPosition(VIEWPORT.hudRight - 48, row2Y);
-    if (this.villageBadge) this.villageBadge.setPosition(VIEWPORT.hudLeft + 92, row2Y);
-    if (this.dailyBadge) this.dailyBadge.setPosition(VIEWPORT.hudLeft + 230, row2Y);
-    if (this.livesPill) {
-      const livesX = Math.round((VIEWPORT.hudLeft + 295 + VIEWPORT.hudRight - 122) / 2);
-      this.livesPill.setPosition(livesX, row2Y);
-    }
+    if (this.starPill) this.starPill.setPosition(VIEWPORT.hudRight - 90, row1Y);
+    this._positionRow2();
     if (this.bottomBanner) {
       this.bottomBanner.setPosition(VIEWPORT.centerX, VIEWPORT.height - VIEWPORT.safeBottom - 56);
     }

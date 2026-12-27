@@ -5,8 +5,15 @@ import {
   JEWEL_TYPES,
   VIEWPORT,
 } from '../config/gameConfig.js';
+import {
+  MAX_START_BOOSTERS,
+  SHOP_ITEMS_BY_ID,
+  START_BOOSTER_KEYS,
+} from '../config/shopConfig.js';
+import { piAuth } from '../core/PiAuth.js';
 import { progressStore } from '../core/ProgressStore.js';
-import { fitText, getChapterTitle, t } from '../i18n/index.js';
+import { openShopModal } from './ShopModal.js';
+import { fitText, getBoosterLabel, getChapterTitle, isRtl, t } from '../i18n/index.js';
 
 export const TUTORIAL_DEFINITIONS = {
   match3: {
@@ -127,11 +134,17 @@ export function getLevelTutorialKey(level) {
 }
 
 /**
- * Builds the Pre-Level Goal popup shown before every level.
- * Displays level title, moves counter, goals with icons, and a large "Start" button.
+ * Builds the two-step Pre-Level popup shown before every level.
+ * Step 1 (boosters): "Choose boosters (0/3)", the 3 start boosters with counts (or "+" at 0 opening Shop), Shop button, and big Next button.
+ * Step 2 (goal): level number & name, goal icons, moves, big Start button, and a Back arrow to Step 1.
+ * Always shows Step 1 from level 6+ (and Daily Challenges). Levels 1–5 skip Step 1 and open on Step 2 directly.
  */
 export function showPreLevelModal(scene, level, onStart, onBack) {
+  const rtl = isRtl();
   const container = scene.add.container(0, 0).setDepth(40);
+  const selectedStart = new Set();
+  const isEarlyLevel = !level.isDaily && Number(level.id) >= 1 && Number(level.id) <= 5;
+  const hasBoostersStep = !isEarlyLevel;
 
   // Scrim
   const scrim = scene.add
@@ -139,9 +152,9 @@ export function showPreLevelModal(scene, level, onStart, onBack) {
     .setInteractive();
   container.add(scrim);
 
-  const cw = 560;
-  const ch = 560;
-  const card = scene.add.container(VIEWPORT.centerX, VIEWPORT.centerY - 10);
+  const cw = 580;
+  const ch = 480;
+  const card = scene.add.container(VIEWPORT.centerX, VIEWPORT.centerY - 4);
   container.add(card);
 
   const applyModalLayout = () => {
@@ -150,16 +163,13 @@ export function showPreLevelModal(scene, level, onStart, onBack) {
     if (scrim.input && scrim.input.hitArea) {
       scrim.input.hitArea.setSize(VIEWPORT.width, VIEWPORT.height);
     }
-    const fit = Math.min(1, (VIEWPORT.width - 28) / cw, (VIEWPORT.height - 40) / ch);
-    card.setPosition(VIEWPORT.centerX, VIEWPORT.centerY - 10);
+    const fit = Math.min(1, (VIEWPORT.width - 24) / cw, (VIEWPORT.height - 28) / ch);
+    card.setPosition(VIEWPORT.centerX, VIEWPORT.centerY - 4);
     card.setData('targetScale', fit);
     card.setScale(fit);
   };
   applyModalLayout();
   scene.scale.on(Phaser.Scale.Events.RESIZE, applyModalLayout);
-  container.once('destroy', () => {
-    scene.scale.off(Phaser.Scale.Events.RESIZE, applyModalLayout);
-  });
 
   // Drop shadow
   const shadow = scene.add.graphics();
@@ -186,55 +196,8 @@ export function showPreLevelModal(scene, level, onStart, onBack) {
   plate.fillRoundedRect(-cw / 2 + pad, -ch / 2 + pad, cw - pad * 2, ch - pad * 2, 18);
   card.add(plate);
 
-  // Title: LEVEL X or Daily Challenge
-  const titleStr = level.isDaily ? t('daily.title') : t('common.level', { n: level.id });
-  const title = scene.add
-    .text(0, -ch / 2 + 62, titleStr, {
-      fontFamily: FONTS.display,
-      fontSize: level.isDaily ? '38px' : '44px',
-      fontStyle: '700',
-      color: '#4e280c',
-    })
-    .setOrigin(0.5);
-  fitText(title, cw - 150, 24);
-  card.add(title);
-
-  const subStr = level.isDaily
-    ? (level.dailyTwistId ? t(`daily.twists.${level.dailyTwistId}.title`) : (level.chapterTitle || level.name))
-    : (level.chapterNum ? getChapterTitle(level.chapterNum) : (level.chapterTitle || level.name));
-  const sub = scene.add
-    .text(0, -ch / 2 + 100, subStr, {
-      fontFamily: FONTS.ui,
-      fontSize: '18px',
-      fontStyle: '800',
-      color: '#8a5c31',
-    })
-    .setOrigin(0.5);
-  fitText(sub, cw - 90, 13);
-  card.add(sub);
-
-  const prevBestStars = !level.isDaily ? progressStore.getStars(level.id) : 0;
-  if (prevBestStars > 0) {
-    const bestRow = scene.add.container(0, -ch / 2 + 128);
-    const bestLbl = scene.add
-      .text(-36, 0, t('common.best'), {
-        fontFamily: FONTS.ui,
-        fontSize: '13px',
-        fontStyle: '800',
-        color: '#9c6835',
-      })
-      .setOrigin(1, 0.5);
-    bestRow.add(bestLbl);
-    for (let s = 0; s < 3; s += 1) {
-      const star = scene.add.image(-18 + s * 22, 0, ASSET_KEYS.star).setDisplaySize(20, 20);
-      if (s >= prevBestStars) star.setTint(0xb5a489).setAlpha(0.55);
-      bestRow.add(star);
-    }
-    card.add(bestRow);
-  }
-
-  // Close / Back button in top-right corner
-  const closeBtn = scene.add.container(cw / 2 - 42, -ch / 2 + 42);
+  // Close button in top corner (stays visible on both steps)
+  const closeBtn = scene.add.container(rtl ? -cw / 2 + 44 : cw / 2 - 44, -ch / 2 + 44);
   const cbg = scene.add.graphics();
   cbg.fillStyle(0x4a260c, 1);
   cbg.fillCircle(0, 0, 18);
@@ -256,26 +219,350 @@ export function showPreLevelModal(scene, level, onStart, onBack) {
     if (onBack) onBack();
   });
   closeBtn.add(cHit);
-  card.add(closeBtn);
+
+  // Shared helper to launch the level with selected start boosters
+  let isClosing = false;
+  const finishAndStart = (picked) => {
+    if (isClosing) return;
+    isClosing = true;
+    scene.soundMgr.playSelect();
+    scene.tweens.add({
+      targets: card,
+      scale: 0.8,
+      alpha: 0,
+      duration: 180,
+      ease: 'Back.easeIn',
+      onComplete: () => {
+        container.destroy();
+        if (onStart) onStart(picked);
+      },
+    });
+  };
+
+  // Shared glossy green primary button builder
+  const buildPrimaryGreenBtn = (y, labelStr, showPlayTri, onTap) => {
+    const btnW = 310;
+    const btnH = 70;
+    const btn = scene.add.container(0, y);
+
+    const bgBtn = scene.add.graphics();
+    bgBtn.fillStyle(0x0a3f1d, 0.6);
+    bgBtn.fillRoundedRect(-btnW / 2, -btnH / 2 + 6, btnW, btnH, 22);
+    bgBtn.fillStyle(0x0c5427, 1);
+    bgBtn.fillRoundedRect(-btnW / 2, -btnH / 2 + 4, btnW, btnH, 20);
+    bgBtn.fillGradientStyle(0x27cf64, 0x27cf64, 0x10843d, 0x10843d, 1);
+    bgBtn.fillRoundedRect(-btnW / 2, -btnH / 2, btnW, btnH, 20);
+    bgBtn.fillStyle(0xffffff, 0.28);
+    bgBtn.fillRoundedRect(-btnW / 2 + 14, -btnH / 2 + 6, btnW - 28, 22, 10);
+    bgBtn.lineStyle(3, 0xfff2c2, 0.85);
+    bgBtn.strokeRoundedRect(-btnW / 2 + 2, -btnH / 2 + 2, btnW - 4, btnH - 4, 18);
+    btn.add(bgBtn);
+
+    const tri = scene.add.graphics();
+    tri.fillStyle(0xffffff, 1);
+    tri.fillTriangle(-52, -13, -52, 13, -28, 0);
+    tri.lineStyle(2, 0x0c5427, 0.85);
+    tri.strokeTriangle(-52, -13, -52, 13, -28, 0);
+    tri.setVisible(showPlayTri);
+    btn.add(tri);
+
+    const lbl = scene.add
+      .text(showPlayTri ? 14 : 0, -1, labelStr, {
+        fontFamily: FONTS.ui,
+        fontSize: '34px',
+        fontStyle: '800',
+        color: '#ffffff',
+        stroke: '#0c5427',
+        strokeThickness: 5,
+      })
+      .setOrigin(0.5);
+    fitText(lbl, showPlayTri ? btnW - 96 : btnW - 44, 18);
+    btn.add(lbl);
+
+    const hit = scene.add.rectangle(0, 0, btnW, btnH, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+    hit.on('pointerdown', () => scene.tweens.add({ targets: btn, scale: 0.94, duration: 60 }));
+    hit.on('pointerout', () => scene.tweens.add({ targets: btn, scale: 1, duration: 80 }));
+    hit.on('pointerup', onTap);
+    btn.add(hit);
+
+    return { btn, lbl, tri, btnW };
+  };
+
+  let activeStep = hasBoostersStep ? 1 : 2;
+
+  /* -------------------------------------------------
+   * STEP 1: Choose boosters (0/3), 3 start boosters, small Shop button, Next
+   * ------------------------------------------------- */
+  const step1 = scene.add.container(0, 0).setVisible(hasBoostersStep).setAlpha(hasBoostersStep ? 1 : 0);
+  card.add(step1);
+
+  // Step 1 title: "Choose boosters (0/3)"
+  const startHeader = scene.add
+    .text(0, -ch / 2 + 54, t('shop.chooseBoosters', { picked: 0, max: MAX_START_BOOSTERS }), {
+      fontFamily: FONTS.display,
+      fontSize: '30px',
+      fontStyle: '700',
+      color: '#4e280c',
+    })
+    .setOrigin(0.5);
+  fitText(startHeader, cw - 150, 16);
+  step1.add(startHeader);
+
+  // Small "Shop" button below the title
+  const shopBtnW = 128;
+  const shopBtnH = 36;
+  const shopBtn = scene.add.container(0, -ch / 2 + 106);
+  const sBg = scene.add.graphics();
+  sBg.fillStyle(0x3a1859, 1);
+  sBg.fillRoundedRect(-shopBtnW / 2, -shopBtnH / 2 + 2, shopBtnW, shopBtnH, 12);
+  sBg.fillGradientStyle(0x7d3fb5, 0x7d3fb5, 0x4d1e7a, 0x4d1e7a, 1);
+  sBg.fillRoundedRect(-shopBtnW / 2, -shopBtnH / 2, shopBtnW, shopBtnH, 12);
+  sBg.lineStyle(2, 0xf2c94c, 0.92);
+  sBg.strokeRoundedRect(-shopBtnW / 2 + 1, -shopBtnH / 2 + 1, shopBtnW - 2, shopBtnH - 2, 11);
+  shopBtn.add(sBg);
+
+  const sIconX = rtl ? shopBtnW / 2 - 22 : -shopBtnW / 2 + 22;
+  if (scene.textures.exists(ASSET_KEYS.iconShop)) {
+    shopBtn.add(scene.add.image(sIconX, -0.5, ASSET_KEYS.iconShop).setDisplaySize(22, 22));
+  }
+  const shopLbl = scene.add
+    .text(rtl ? -10 : 10, -0.5, t('shop.button'), {
+      fontFamily: FONTS.ui,
+      fontSize: '15px',
+      fontStyle: '800',
+      color: '#fff9ea',
+      stroke: '#2c1045',
+      strokeThickness: 2.5,
+    })
+    .setOrigin(0.5);
+  fitText(shopLbl, shopBtnW - 44, 10);
+  shopBtn.add(shopLbl);
+
+  const shopHit = scene.add.rectangle(0, 0, shopBtnW + 8, shopBtnH + 10, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+  shopHit.on('pointerdown', () => scene.tweens.add({ targets: shopBtn, scale: 0.92, duration: 60, yoyo: true }));
+  const openShopFromPreLevel = () => {
+    scene.soundMgr?.playSelect();
+    openShopModal(scene, {
+      onInventoryChanged: () => refreshInventoryUi(),
+      onClose: () => refreshInventoryUi(),
+    });
+  };
+  shopHit.on('pointerup', () => {
+    if (activeStep !== 1) return;
+    openShopFromPreLevel();
+  });
+  shopBtn.add(shopHit);
+  step1.add(shopBtn);
+
+  // 3 selectable Start Booster cards ONLY (Line Laser, Bomb, Color Orb) — always shown even at 0 with "+"
+  const pickY = -ch / 2 + 228;
+  const pickW = 160;
+  const pickH = 142;
+  const pickWidgets = {};
+
+  START_BOOSTER_KEYS.forEach((bKey, idx) => {
+    const spec = SHOP_ITEMS_BY_ID[bKey];
+    const px = (idx - 1) * (pickW + 14);
+    const slot = scene.add.container(px, pickY);
+
+    const bg = scene.add.graphics();
+    slot.add(bg);
+
+    const iconKey = spec && scene.textures.exists(spec.iconKey) ? spec.iconKey : ASSET_KEYS.star;
+    const icon = scene.add.image(0, -16, iconKey).setDisplaySize(60, 60);
+    slot.add(icon);
+
+    const label = scene.add
+      .text(0, 38, getBoosterLabel(bKey), {
+        fontFamily: FONTS.ui,
+        fontSize: '15px',
+        fontStyle: '800',
+        color: '#3f220a',
+      })
+      .setOrigin(0.5);
+    fitText(label, pickW - 18, 10);
+    slot.add(label);
+
+    // Top-right badge: owned count OR gold "+" when 0
+    const badgeBg = scene.add.graphics();
+    slot.add(badgeBg);
+    const badgeTxt = scene.add
+      .text(pickW / 2 - 20, -pickH / 2 + 20, '0', {
+        fontFamily: FONTS.ui,
+        fontSize: '15px',
+        fontStyle: '800',
+        color: '#ffffff',
+      })
+      .setOrigin(0.5);
+    slot.add(badgeTxt);
+
+    // Selected check chip on top-left corner so it never covers icon or count
+    const checkBg = scene.add.graphics().setVisible(false);
+    checkBg.fillStyle(0x1f9e4b, 1);
+    checkBg.fillCircle(-pickW / 2 + 20, -pickH / 2 + 20, 14);
+    checkBg.lineStyle(2, 0xffffff, 0.95);
+    checkBg.strokeCircle(-pickW / 2 + 20, -pickH / 2 + 20, 14);
+    slot.add(checkBg);
+    const checkTxt = scene.add
+      .text(-pickW / 2 + 20, -pickH / 2 + 19, '✓', {
+        fontFamily: FONTS.ui,
+        fontSize: '15px',
+        fontStyle: '800',
+        color: '#ffffff',
+      })
+      .setOrigin(0.5)
+      .setVisible(false);
+    slot.add(checkTxt);
+
+    const hit = scene.add.rectangle(0, 0, pickW, pickH, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+    hit.on('pointerdown', () => scene.tweens.add({ targets: slot, scale: 0.94, duration: 60 }));
+    hit.on('pointerout', () => scene.tweens.add({ targets: slot, scale: 1, duration: 80 }));
+    hit.on('pointerup', () => {
+      scene.tweens.add({ targets: slot, scale: 1, duration: 80 });
+      if (activeStep !== 1) return;
+      const owned = progressStore.getBoosterCount(bKey);
+      if (owned <= 0) {
+        selectedStart.delete(bKey);
+        openShopFromPreLevel();
+        return;
+      }
+      scene.soundMgr?.playSelect();
+      if (selectedStart.has(bKey)) {
+        selectedStart.delete(bKey);
+      } else if (selectedStart.size < MAX_START_BOOSTERS) {
+        selectedStart.add(bKey);
+      }
+      refreshInventoryUi();
+    });
+    slot.add(hit);
+
+    pickWidgets[bKey] = { slot, bg, icon, badgeBg, badgeTxt, checkBg, checkTxt };
+    step1.add(slot);
+  });
+
+  const hintTxt = scene.add
+    .text(0, -ch / 2 + 328, t('shop.startHint'), {
+      fontFamily: FONTS.ui,
+      fontSize: '12.5px',
+      fontStyle: '700',
+      color: '#7a4b22',
+      align: 'center',
+      wordWrap: { width: cw - 68 },
+    })
+    .setOrigin(0.5);
+  step1.add(hintTxt);
+
+  // Big Green "Next" button on Step 1
+  const nextBtnCtrl = buildPrimaryGreenBtn(ch / 2 - 68, t('common.next'), false, () => {
+    if (activeStep !== 1) return;
+    scene.soundMgr.playSelect();
+    showStep(2);
+  });
+  step1.add(nextBtnCtrl.btn);
+
+  /* -------------------------------------------------
+   * STEP 2: Goal (level number/name, goals, moves, Back arrow, Start)
+   * ------------------------------------------------- */
+  const step2 = scene.add.container(0, 0).setVisible(!hasBoostersStep).setAlpha(hasBoostersStep ? 0 : 1);
+  card.add(step2);
+
+  // Back arrow button in top corner opposite Close (only when Step 1 exists)
+  const backBtn = scene.add
+    .container(rtl ? cw / 2 - 44 : -cw / 2 + 44, -ch / 2 + 44)
+    .setVisible(hasBoostersStep);
+  const bbg = scene.add.graphics();
+  bbg.fillStyle(0x4a260c, 1);
+  bbg.fillCircle(0, 0, 18);
+  bbg.fillStyle(0xc57f3d, 1);
+  bbg.fillCircle(0, 0, 16);
+  backBtn.add(bbg);
+
+  const backArrow = scene.add.graphics();
+  backArrow.lineStyle(3.2, 0xfff8e7, 1);
+  const dir = rtl ? 1 : -1;
+  backArrow.beginPath();
+  backArrow.moveTo(dir * -5, 0);
+  backArrow.lineTo(dir * 6, 0);
+  backArrow.moveTo(dir * 0, -6);
+  backArrow.lineTo(dir * 6, 0);
+  backArrow.lineTo(dir * 0, 6);
+  backArrow.strokePath();
+  backBtn.add(backArrow);
+
+  const bHit = scene.add.circle(0, 0, 24, 0x000000, 0.001).setInteractive({ useHandCursor: true });
+  bHit.on('pointerdown', () => scene.tweens.add({ targets: backBtn, scale: 0.9, duration: 60, yoyo: true }));
+  bHit.on('pointerup', () => {
+    if (activeStep !== 2 || !hasBoostersStep) return;
+    scene.soundMgr.playSelect();
+    showStep(1);
+  });
+  backBtn.add(bHit);
+  step2.add(backBtn);
+
+  const titleStr = level.isDaily ? t('daily.title') : t('common.level', { n: level.id });
+  const title = scene.add
+    .text(0, -ch / 2 + 58, titleStr, {
+      fontFamily: FONTS.display,
+      fontSize: level.isDaily ? '36px' : '42px',
+      fontStyle: '700',
+      color: '#4e280c',
+    })
+    .setOrigin(0.5);
+  fitText(title, cw - 170, 24);
+  step2.add(title);
+
+  const subStr = level.isDaily
+    ? (level.dailyTwistId ? t(`daily.twists.${level.dailyTwistId}.title`) : (level.chapterTitle || level.name))
+    : (level.chapterNum ? getChapterTitle(level.chapterNum) : (level.chapterTitle || level.name));
+  const sub = scene.add
+    .text(0, -ch / 2 + 96, subStr, {
+      fontFamily: FONTS.ui,
+      fontSize: '17px',
+      fontStyle: '800',
+      color: '#8a5c31',
+    })
+    .setOrigin(0.5);
+  fitText(sub, cw - 90, 12);
+  step2.add(sub);
+
+  const prevBestStars = !level.isDaily ? progressStore.getStars(level.id) : 0;
+  if (prevBestStars > 0) {
+    const bestRow = scene.add.container(0, -ch / 2 + 126);
+    const bestLbl = scene.add
+      .text(-36, 0, t('common.best'), {
+        fontFamily: FONTS.ui,
+        fontSize: '13px',
+        fontStyle: '800',
+        color: '#9c6835',
+      })
+      .setOrigin(1, 0.5);
+    bestRow.add(bestLbl);
+    for (let s = 0; s < 3; s += 1) {
+      const star = scene.add.image(-18 + s * 22, 0, ASSET_KEYS.star).setDisplaySize(20, 20);
+      if (s >= prevBestStars) star.setTint(0xb5a489).setAlpha(0.55);
+      bestRow.add(star);
+    }
+    step2.add(bestRow);
+  }
 
   // GOALS Strip
   const goalHeader = scene.add
-    .text(0, -ch / 2 + 156, t('common.targetGoals'), {
+    .text(0, -ch / 2 + 160, t('common.targetGoals'), {
       fontFamily: FONTS.ui,
-      fontSize: '14.5px',
+      fontSize: '13.5px',
       fontStyle: '800',
       color: '#8b5a2b',
     })
     .setOrigin(0.5);
   fitText(goalHeader, cw - 80, 11);
-  card.add(goalHeader);
+  step2.add(goalHeader);
 
-  const goalBoxY = -ch / 2 + 226;
+  const goalBoxY = -ch / 2 + 224;
   const goals = level.goals || [];
   const gCount = Math.max(1, goals.length);
-  const gw = gCount === 1 ? 260 : gCount === 2 ? 220 : 160;
-  const gh = 96;
-  const spacing = gw + 14;
+  const gw = gCount === 1 ? 260 : gCount === 2 ? 228 : 168;
+  const gh = 84;
+  const spacing = gw + 12;
 
   goals.forEach((g, idx) => {
     const gx = (idx - (gCount - 1) / 2) * spacing;
@@ -290,83 +577,82 @@ export function showPreLevelModal(scene, level, onStart, onBack) {
     gBg.strokeRoundedRect(-gw / 2, -gh / 2, gw, gh, 14);
     gContainer.add(gBg);
 
-    // Goal Icon
     let icon;
     let label = '';
     if (g.type === 'score') {
-      icon = scene.add.image(-gw / 2 + 38, 0, ASSET_KEYS.star).setDisplaySize(48, 48);
+      icon = scene.add.image(-gw / 2 + 34, 0, ASSET_KEYS.star).setDisplaySize(44, 44);
       label = `${g.target.toLocaleString()} ${t('common.goalUnits.pts')}`;
     } else if (g.type === 'collect') {
       const spec = JEWEL_TYPES[g.jewelType] || JEWEL_TYPES[0];
-      icon = scene.add.image(-gw / 2 + 38, 0, spec.textureKey).setDisplaySize(48, 48);
+      icon = scene.add.image(-gw / 2 + 34, 0, spec.textureKey).setDisplaySize(44, 44);
       label = `${g.target} ${t('common.goalUnits.gems')}`;
     } else if (g.type === 'ice') {
-      icon = scene.add.image(-gw / 2 + 38, 0, ASSET_KEYS.ice1).setDisplaySize(48, 48);
+      icon = scene.add.image(-gw / 2 + 34, 0, ASSET_KEYS.ice1).setDisplaySize(44, 44);
       label = `${g.target} ${t('common.goalUnits.ice')}`;
     } else if (g.type === 'chest') {
-      icon = scene.add.image(-gw / 2 + 38, 0, ASSET_KEYS.chest2).setDisplaySize(48, 48);
+      icon = scene.add.image(-gw / 2 + 34, 0, ASSET_KEYS.chest2).setDisplaySize(44, 44);
       label = `${g.target} ${t('common.goalUnits.chests')}`;
     } else if (g.type === 'crown') {
-      icon = scene.add.image(-gw / 2 + 38, 0, ASSET_KEYS.crown).setDisplaySize(48, 48);
+      icon = scene.add.image(-gw / 2 + 34, 0, ASSET_KEYS.crown).setDisplaySize(44, 44);
       label = `${g.target} ${t('common.goalUnits.crowns')}`;
     } else if (g.type === 'lock') {
-      icon = scene.add.image(-gw / 2 + 38, 0, ASSET_KEYS.lock).setDisplaySize(48, 48);
+      icon = scene.add.image(-gw / 2 + 34, 0, ASSET_KEYS.lock).setDisplaySize(44, 44);
       label = `${g.target} ${t('common.goalUnits.locks')}`;
     } else if (g.type === 'moss') {
-      icon = scene.add.image(-gw / 2 + 38, 0, ASSET_KEYS.moss).setDisplaySize(48, 48);
+      icon = scene.add.image(-gw / 2 + 34, 0, ASSET_KEYS.moss).setDisplaySize(44, 44);
       label = t('common.goalUnits.clearMoss');
     } else {
-      icon = scene.add.image(-gw / 2 + 38, 0, ASSET_KEYS.star).setDisplaySize(48, 48);
+      icon = scene.add.image(-gw / 2 + 34, 0, ASSET_KEYS.star).setDisplaySize(44, 44);
       label = `${g.target}`;
     }
     gContainer.add(icon);
 
     const txt = scene.add
-      .text(-gw / 2 + 74, -1, label, {
+      .text(-gw / 2 + 66, -1, label, {
         fontFamily: FONTS.ui,
-        fontSize: gCount >= 3 ? '17px' : '20px',
+        fontSize: gCount >= 3 ? '16px' : '19px',
         fontStyle: '800',
         color: '#3d2008',
       })
       .setOrigin(0, 0.5);
-    fitText(txt, gw - 84, 12);
+    fitText(txt, gw - 76, 11);
     gContainer.add(txt);
 
-    card.add(gContainer);
+    step2.add(gContainer);
   });
 
-  // MOVES Badge
-  const movesY = -ch / 2 + 348;
+  // MOVES / TIME Badge
+  const movesY = -ch / 2 + 320;
   const mBox = scene.add.container(0, movesY);
-  const mw = 220;
-  const mh = 66;
+  const mw = 224;
+  const mh = 58;
 
   const mBg = scene.add.graphics();
   mBg.fillStyle(0x4a270d, 0.4);
-  mBg.fillRoundedRect(-mw / 2, -mh / 2 + 4, mw, mh, 16);
+  mBg.fillRoundedRect(-mw / 2, -mh / 2 + 3, mw, mh, 14);
   mBg.fillStyle(0x78441d, 1);
-  mBg.fillRoundedRect(-mw / 2, -mh / 2, mw, mh, 16);
+  mBg.fillRoundedRect(-mw / 2, -mh / 2, mw, mh, 14);
   mBg.fillGradientStyle(0xb86c2e, 0xb86c2e, 0x824416, 0x824416, 1);
-  mBg.fillRoundedRect(-mw / 2 + 3, -mh / 2 + 3, mw - 6, mh - 6, 14);
+  mBg.fillRoundedRect(-mw / 2 + 3, -mh / 2 + 3, mw - 6, mh - 6, 12);
   mBg.lineStyle(2, 0xffdca8, 0.65);
-  mBg.strokeRoundedRect(-mw / 2 + 3, -mh / 2 + 3, mw - 6, mh - 6, 14);
+  mBg.strokeRoundedRect(-mw / 2 + 3, -mh / 2 + 3, mw - 6, mh - 6, 12);
   mBox.add(mBg);
 
   const mLabel = scene.add
-    .text(0, -14, level.isTimed ? t('common.timeLimit') : t('common.moves'), {
+    .text(0, -13, level.isTimed ? t('common.timeLimit') : t('common.moves'), {
       fontFamily: FONTS.ui,
-      fontSize: '13px',
+      fontSize: '12px',
       fontStyle: '800',
       color: '#ffdfad',
     })
     .setOrigin(0.5);
-  fitText(mLabel, mw - 24, 10);
+  fitText(mLabel, mw - 24, 9);
   mBox.add(mLabel);
 
   const mNum = scene.add
     .text(0, 11, level.isTimed ? `${level.timeLimitSec}s` : `${level.moves}`, {
       fontFamily: FONTS.ui,
-      fontSize: '32px',
+      fontSize: '27px',
       fontStyle: '800',
       color: '#ffffff',
       stroke: '#4a260c',
@@ -374,67 +660,103 @@ export function showPreLevelModal(scene, level, onStart, onBack) {
     })
     .setOrigin(0.5);
   mBox.add(mNum);
-  card.add(mBox);
+  step2.add(mBox);
 
-  // Big Green START Button
-  const btnY = ch / 2 - 68;
-  const btnW = 310;
-  const btnH = 74;
-  const startBtn = scene.add.container(0, btnY);
+  // Big Green "Start" Button on Step 2
+  const startBtnCtrl = buildPrimaryGreenBtn(ch / 2 - 68, t('common.start'), true, () => {
+    if (activeStep !== 2) return;
+    finishAndStart(hasBoostersStep ? Array.from(selectedStart) : []);
+  });
+  step2.add(startBtnCtrl.btn);
 
-  const bgBtn = scene.add.graphics();
-  bgBtn.fillStyle(0x0a3f1d, 0.6);
-  bgBtn.fillRoundedRect(-btnW / 2, -btnH / 2 + 6, btnW, btnH, 22);
-  bgBtn.fillStyle(0x0c5427, 1);
-  bgBtn.fillRoundedRect(-btnW / 2, -btnH / 2 + 4, btnW, btnH, 20);
-  bgBtn.fillGradientStyle(0x27cf64, 0x27cf64, 0x10843d, 0x10843d, 1);
-  bgBtn.fillRoundedRect(-btnW / 2, -btnH / 2, btnW, btnH, 20);
-  bgBtn.fillStyle(0xffffff, 0.28);
-  bgBtn.fillRoundedRect(-btnW / 2 + 14, -btnH / 2 + 6, btnW - 28, 22, 10);
-  bgBtn.lineStyle(3, 0xfff2c2, 0.85);
-  bgBtn.strokeRoundedRect(-btnW / 2 + 2, -btnH / 2 + 2, btnW - 4, btnH - 4, 18);
-  startBtn.add(bgBtn);
+  // Close button on top of step containers
+  card.add(closeBtn);
 
-  // Play triangle
-  const tri = scene.add.graphics();
-  tri.fillStyle(0xffffff, 1);
-  tri.fillTriangle(-52, -13, -52, 13, -28, 0);
-  tri.lineStyle(2, 0x0c5427, 0.85);
-  tri.strokeTriangle(-52, -13, -52, 13, -28, 0);
-  startBtn.add(tri);
+  // Step transition helper (preserves selectedStart across steps)
+  const showStep = (nextStep) => {
+    if (activeStep === nextStep) return;
+    activeStep = nextStep;
+    scene.tweens.killTweensOf(step1);
+    scene.tweens.killTweensOf(step2);
 
-  const sLabel = scene.add
-    .text(14, -1, t('common.start'), {
-      fontFamily: FONTS.ui,
-      fontSize: '36px',
-      fontStyle: '800',
-      color: '#ffffff',
-      stroke: '#0c5427',
-      strokeThickness: 5,
-    })
-    .setOrigin(0.5);
-  fitText(sLabel, btnW - 96, 18);
-  startBtn.add(sLabel);
+    const outStep = nextStep === 2 ? step1 : step2;
+    const inStep = nextStep === 2 ? step2 : step1;
+    const slideDir = (nextStep === 2 ? 1 : -1) * (rtl ? -1 : 1);
 
-  const hit = scene.add.rectangle(0, 0, btnW, btnH, 0x000000, 0.001).setInteractive({ useHandCursor: true });
-  hit.on('pointerdown', () => scene.tweens.add({ targets: startBtn, scale: 0.94, duration: 60 }));
-  hit.on('pointerout', () => scene.tweens.add({ targets: startBtn, scale: 1, duration: 80 }));
-  hit.on('pointerup', () => {
-    scene.soundMgr.playSelect();
+    if (nextStep === 1) refreshInventoryUi();
+
+    inStep.setVisible(true).setAlpha(0).setX(slideDir * 24);
     scene.tweens.add({
-      targets: card,
-      scale: 0.8,
+      targets: outStep,
       alpha: 0,
-      duration: 180,
-      ease: 'Back.easeIn',
+      x: -slideDir * 24,
+      duration: 120,
+      ease: 'Quad.easeIn',
       onComplete: () => {
-        container.destroy();
-        if (onStart) onStart();
+        if (activeStep === nextStep) outStep.setVisible(false).setX(0);
       },
     });
+    scene.tweens.add({
+      targets: inStep,
+      alpha: 1,
+      x: 0,
+      duration: 160,
+      delay: 60,
+      ease: 'Quad.easeOut',
+    });
+  };
+
+  const refreshInventoryUi = () => {
+    if (!container.scene || !container.active) return;
+
+    START_BOOSTER_KEYS.forEach((bKey) => {
+      const owned = progressStore.getBoosterCount(bKey);
+      if (owned <= 0) selectedStart.delete(bKey);
+      const isSelected = selectedStart.has(bKey);
+      const w = pickWidgets[bKey];
+      if (!w) return;
+
+      w.bg.clear();
+      if (isSelected) {
+        w.bg.fillStyle(0xffde69, 0.36);
+        w.bg.fillRoundedRect(-pickW / 2 - 4, -pickH / 2 - 4, pickW + 8, pickH + 8, 20);
+      }
+      w.bg.fillStyle(0x4a260c, 0.28);
+      w.bg.fillRoundedRect(-pickW / 2, -pickH / 2 + 4, pickW, pickH, 16);
+      w.bg.fillStyle(isSelected ? 0xfff5c9 : owned > 0 ? 0xf7ecd7 : 0xeadfc9, 1);
+      w.bg.fillRoundedRect(-pickW / 2, -pickH / 2, pickW, pickH, 16);
+      w.bg.lineStyle(isSelected ? 4 : 2.5, isSelected ? 0xf0a800 : owned > 0 ? 0xc9a36b : 0xb8a384, 0.96);
+      w.bg.strokeRoundedRect(-pickW / 2 + 1, -pickH / 2 + 1, pickW - 2, pickH - 2, 15);
+
+      w.icon.setAlpha(owned > 0 ? 1 : 0.6);
+
+      w.badgeBg.clear();
+      w.badgeBg.fillStyle(owned > 0 ? 0x5c2d8a : 0xc78b18, 1);
+      w.badgeBg.fillCircle(pickW / 2 - 20, -pickH / 2 + 20, 14);
+      w.badgeBg.lineStyle(2, 0xfff3c4, 0.92);
+      w.badgeBg.strokeCircle(pickW / 2 - 20, -pickH / 2 + 20, 14);
+      w.badgeTxt.setText(owned > 0 ? String(owned) : '+');
+
+      w.checkBg.setVisible(isSelected);
+      w.checkTxt.setVisible(isSelected);
+    });
+
+    startHeader.setText(t('shop.chooseBoosters', { picked: selectedStart.size, max: MAX_START_BOOSTERS }));
+    startHeader.setFontSize('30px');
+    fitText(startHeader, cw - 150, 16);
+  };
+  refreshInventoryUi();
+
+  const unsubPi = piAuth.subscribe(() => {
+    refreshInventoryUi();
   });
-  startBtn.add(hit);
-  card.add(startBtn);
+
+  container.once('destroy', () => {
+    scene.scale.off(Phaser.Scale.Events.RESIZE, applyModalLayout);
+    unsubPi();
+  });
+
+  container.getSelectedStartBoosters = () => Array.from(selectedStart);
 
   // Intro animate
   const preTargetScale = card.getData('targetScale') || 1;

@@ -8,6 +8,7 @@ import { MapScene } from './game/scenes/MapScene.js';
 import { VillageWorldScene } from './game/scenes/VillageWorldScene.js';
 import { VillageScene } from './game/scenes/VillageScene.js';
 import { GameScene } from './game/scenes/GameScene.js';
+import { applyDocumentLang } from './game/i18n/index.js';
 
 const rootEl = document.getElementById('game-stage') || document.getElementById('game-root');
 const applyViewportMetrics = (next) => {

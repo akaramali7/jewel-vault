@@ -186,23 +186,25 @@ export class VillageScene extends Phaser.Scene {
     });
     backBtn.add(bHit);
 
-    // 2. World Map shortcut button
+    // 2. World Map shortcut button (carved oak & gold trim)
     const worldBtn = this.add.container(VIEWPORT.hudLeft + 114, 56).setDepth(20);
     this.worldBtn = worldBtn;
     const wBg = this.add.graphics();
-    wBg.fillStyle(0x1e4061, 0.55);
+    wBg.fillStyle(0x47250b, 0.55);
     wBg.fillRoundedRect(-28, -24, 56, 54, 15);
-    wBg.fillStyle(0x1c4a6b, 1);
+    wBg.fillStyle(0x592e0f, 1);
     wBg.fillRoundedRect(-28, -28, 56, 54, 15);
-    wBg.fillGradientStyle(0x3a94c9, 0x3a94c9, 0x206896, 0x206896, 1);
+    wBg.fillGradientStyle(0xc98443, 0xc98443, 0x995d27, 0x995d27, 1);
     wBg.fillRoundedRect(-25, -25, 50, 48, 13);
-    wBg.lineStyle(2, 0xdcf4ff, 0.72);
+    wBg.fillStyle(0xffdfaa, 0.25);
+    wBg.fillRoundedRect(-20, -21, 40, 13, 7);
+    wBg.lineStyle(2, 0xffdfad, 0.85);
     wBg.strokeRoundedRect(-25, -25, 50, 48, 13);
     worldBtn.add(wBg);
 
     // Globe vector icon
     const globe = this.add.graphics();
-    globe.lineStyle(2.4, 0xffffff, 1);
+    globe.lineStyle(2.4, 0xfff8e7, 1);
     globe.strokeCircle(0, -1, 13);
     globe.strokeEllipse(0, -1, 13, 26);
     globe.lineBetween(-13, -1, 13, -1);
@@ -263,24 +265,28 @@ export class VillageScene extends Phaser.Scene {
     fitText(this.progressText, sw - 28, 10);
     titleSign.add(this.progressText);
 
-    // 4. Available Stars Badge (Top Right)
+    // 4. Available Stars Badge (Top Right) - carved oak & gold style
     const starBadge = this.add.container(VIEWPORT.hudRight - 84, 56).setDepth(20);
     this.starBadge = starBadge;
     const pg = this.add.graphics();
-    pg.fillStyle(0x286796, 0.85);
-    pg.fillRoundedRect(-56, -22, 122, 44, 22);
-    pg.lineStyle(2.5, 0xfff2cc, 0.72);
-    pg.strokeRoundedRect(-56, -22, 122, 44, 22);
+    pg.fillStyle(0x2d1407, 0.56);
+    pg.fillRoundedRect(-58, -21, 126, 44, 22);
+    pg.fillStyle(0x5a2810, 0.96);
+    pg.fillRoundedRect(-58, -23, 126, 44, 22);
+    pg.fillGradientStyle(0x8f4620, 0x8f4620, 0x622b11, 0x622b11, 1);
+    pg.fillRoundedRect(-56, -21, 122, 40, 20);
+    pg.lineStyle(2.5, 0xffdfad, 0.9);
+    pg.strokeRoundedRect(-56, -21, 122, 40, 20);
     starBadge.add(pg);
 
-    starBadge.add(this.add.image(-40, 0, ASSET_KEYS.star).setDisplaySize(40, 40));
+    starBadge.add(this.add.image(-38, 0, ASSET_KEYS.star).setDisplaySize(38, 38));
     this.starText = this.add
       .text(18, 0, String(progressStore.getAvailableVillageStars()), {
         fontFamily: FONTS.ui,
         fontSize: '23px',
         fontStyle: '800',
-        color: '#ffffff',
-        stroke: '#1f4e73',
+        color: '#fff9e6',
+        stroke: '#3a1a08',
         strokeThickness: 4,
       })
       .setOrigin(0.5);
@@ -354,20 +360,39 @@ export class VillageScene extends Phaser.Scene {
     const avail = progressStore.getAvailableVillageStars();
     this.worldGroup = this.add.container(VIEWPORT.centerX - 360, 0).setDepth(5);
 
+    // Subtle sunlit radial bloom matching game screen warmth & depth
+    const sunBloom = this.add
+      .image(360, 320, ASSET_KEYS.glow)
+      .setDisplaySize(760, 560)
+      .setTint(this.village.particleTint || 0xfff1bf)
+      .setAlpha(0.18)
+      .setBlendMode('ADD');
+    this.worldGroup.add(sunBloom);
+
     this.village.buildings.forEach((b) => {
       const stage = progressStore.getBuildingStage(b.id);
       const container = this.add.container(b.x, b.y);
       this.worldGroup.add(container);
 
+      // Soft grounded contact shadow beneath each building for depth
+      const contactShadow = this.add.graphics();
+      contactShadow.fillStyle(0x1f1106, 0.34);
+      contactShadow.fillEllipse(0, 50, 146, 40);
+      contactShadow.fillStyle(0x1f1106, 0.2);
+      contactShadow.fillEllipse(0, 52, 166, 48);
+      container.add(contactShadow);
+
       const selectRing = this.add.graphics();
-      selectRing.lineStyle(4, 0xffe46b, 0.95);
-      selectRing.strokeEllipse(0, 48, 152, 54);
+      selectRing.lineStyle(5, 0xffe46b, 0.96);
+      selectRing.strokeEllipse(0, 50, 158, 56);
+      selectRing.lineStyle(2, 0xffffff, 0.8);
+      selectRing.strokeEllipse(0, 50, 152, 52);
       selectRing.setVisible(false);
       container.add(selectRing);
 
       const aura = this.add
-        .image(0, 12, ASSET_KEYS.glow)
-        .setDisplaySize(196, 176)
+        .image(0, 10, ASSET_KEYS.glow)
+        .setDisplaySize(208, 184)
         .setTint(0xffe77a)
         .setAlpha(0)
         .setBlendMode('ADD');
@@ -376,7 +401,23 @@ export class VillageScene extends Phaser.Scene {
       const sprite = this.add.image(0, 0, `village_${b.id}_${stage}`);
       container.add(sprite);
 
-      const badge = this.add.container(0, -82);
+      // State/progress ribbon cleanly BELOW the building so it never covers roofs/spires
+      const statePill = this.add.container(0, 74);
+      const statePillBg = this.add.graphics();
+      statePill.add(statePillBg);
+      const statePillTxt = this.add
+        .text(0, 0, '', {
+          fontFamily: FONTS.ui,
+          fontSize: '12px',
+          fontStyle: '800',
+          color: '#fff9e6',
+        })
+        .setOrigin(0.5);
+      statePill.add(statePillTxt);
+      container.add(statePill);
+
+      // Floating action / checkmark badge offset cleanly at top-right corner
+      const badge = this.add.container(58, -58);
       const badgeBg = this.add.graphics();
       badge.add(badgeBg);
       const badgeTxt = this.add
@@ -392,7 +433,7 @@ export class VillageScene extends Phaser.Scene {
 
       this.tweens.add({
         targets: badge,
-        y: -88,
+        y: -64,
         duration: 1100,
         yoyo: true,
         repeat: -1,
@@ -400,7 +441,7 @@ export class VillageScene extends Phaser.Scene {
       });
 
       const hit = this.add
-        .ellipse(0, 6, 168, 146, 0x000000, 0.001)
+        .ellipse(0, 8, 168, 152, 0x000000, 0.001)
         .setInteractive({ useHandCursor: true });
       hit.on('pointerdown', () => {
         if (this.isAnimatingBuild) return;
@@ -418,8 +459,12 @@ export class VillageScene extends Phaser.Scene {
         building: b,
         container,
         sprite,
+        contactShadow,
         selectRing,
         aura,
+        statePill,
+        statePillBg,
+        statePillTxt,
         badge,
         badgeBg,
         badgeTxt,
@@ -579,21 +624,46 @@ export class VillageScene extends Phaser.Scene {
     if (!node) return;
     const b = node.building;
     const stage = progressStore.getBuildingStage(b.id);
-    const isMaxed = stage >= b.costs.length;
+    const maxStage = b.costs.length;
+    const isRuined = stage === 0;
+    const isMaxed = stage >= maxStage;
     const nextCost = isMaxed ? 0 : b.costs[stage];
     const canAfford = !isMaxed && availableStars >= nextCost;
 
     node.sprite.setTexture(`village_${b.id}_${stage}`);
+    // Clear visual state differentiation: ruined (muted), under repair (warm), complete (vivid bright)
+    if (isRuined) {
+      node.sprite.setTint(0xd0c4b6).setAlpha(0.92);
+      if (node.contactShadow) node.contactShadow.setAlpha(0.7);
+    } else if (!isMaxed) {
+      node.sprite.setTint(0xfff5e0).setAlpha(1);
+      if (node.contactShadow) node.contactShadow.setAlpha(0.9);
+    } else {
+      node.sprite.clearTint().setAlpha(1);
+      if (node.contactShadow) node.contactShadow.setAlpha(1);
+    }
+
     node.selectRing.setVisible(this.selectedBuildingId === b.id);
 
     this.tweens.killTweensOf(node.aura);
     if (canAfford) {
-      node.aura.setAlpha(0.32);
+      node.aura.setTint(0xffe77a).setAlpha(0.32);
       this.tweens.add({
         targets: node.aura,
-        alpha: { from: 0.22, to: 0.56 },
-        scale: { from: 0.95, to: 1.08 },
+        alpha: { from: 0.24, to: 0.58 },
+        scale: { from: 0.96, to: 1.09 },
         duration: 900,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
+      });
+    } else if (isMaxed) {
+      node.aura.setTint(0xfff5b8).setAlpha(0.18);
+      this.tweens.add({
+        targets: node.aura,
+        alpha: { from: 0.12, to: 0.28 },
+        scale: { from: 0.96, to: 1.04 },
+        duration: 1800,
         yoyo: true,
         repeat: -1,
         ease: 'Sine.easeInOut',
@@ -602,9 +672,36 @@ export class VillageScene extends Phaser.Scene {
       node.aura.setAlpha(0);
     }
 
+    // Wooden state + progress indicator cleanly beneath building
+    if (node.statePillBg && node.statePillTxt) {
+      const pw = 98;
+      const ph = 24;
+      node.statePillBg.clear();
+      const fillTop = isMaxed ? 0x269c50 : isRuined ? 0x6f5a4b : 0xc77d24;
+      const fillBot = isMaxed ? 0x166e35 : isRuined ? 0x4d3d32 : 0x945512;
+      const strokeCol = isMaxed ? 0xbef5c8 : isRuined ? 0xd3c2b0 : 0xffe49c;
+      node.statePillBg.fillStyle(0x281406, 0.55);
+      node.statePillBg.fillRoundedRect(-pw / 2, -ph / 2 + 2, pw, ph, 10);
+      node.statePillBg.fillGradientStyle(fillTop, fillTop, fillBot, fillBot, 1);
+      node.statePillBg.fillRoundedRect(-pw / 2, -ph / 2, pw, ph, 10);
+      node.statePillBg.lineStyle(1.8, strokeCol, 0.88);
+      node.statePillBg.strokeRoundedRect(-pw / 2, -ph / 2, pw, ph, 10);
+
+      const stateLabel = isMaxed
+        ? t('village.stateComplete')
+        : isRuined
+          ? t('village.stateRuined')
+          : `${t('village.stateRepair')} ${stage}/${maxStage}`;
+      node.statePillTxt.setText(stateLabel).setColor('#fff9eb');
+      fitText(node.statePillTxt, pw - 12, 9);
+    }
+
+    // Top-right corner floating action badge (never overlaps building roof or bottom pill)
     node.badgeBg.clear();
     if (canAfford) {
       node.badge.setVisible(true);
+      node.badgeBg.fillStyle(0x4a260c, 0.7);
+      node.badgeBg.fillRoundedRect(-36, -12, 72, 28, 12);
       node.badgeBg.fillStyle(0xffdf6b, 1);
       node.badgeBg.fillRoundedRect(-36, -14, 72, 28, 12);
       node.badgeBg.lineStyle(2.5, 0x703e09, 1);
@@ -612,10 +709,12 @@ export class VillageScene extends Phaser.Scene {
       node.badgeTxt.setText(`★ ${nextCost}`).setColor('#4a2608');
     } else if (isMaxed) {
       node.badge.setVisible(true);
+      node.badgeBg.fillStyle(0x0f4c25, 0.75);
+      node.badgeBg.fillCircle(0, 2, 16);
       node.badgeBg.fillStyle(0x28a454, 1);
-      node.badgeBg.fillRoundedRect(-20, -13, 40, 26, 12);
-      node.badgeBg.lineStyle(2, 0xeaffea, 0.9);
-      node.badgeBg.strokeRoundedRect(-20, -13, 40, 26, 12);
+      node.badgeBg.fillCircle(0, 0, 15);
+      node.badgeBg.lineStyle(2.5, 0xeaffea, 0.94);
+      node.badgeBg.strokeCircle(0, 0, 15);
       node.badgeTxt.setText('✓').setColor('#ffffff');
     } else {
       node.badge.setVisible(false);

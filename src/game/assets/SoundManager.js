@@ -233,18 +233,7 @@ export class SoundManager {
   }
 
   playSelect() {
-    if (!this._ready()) return;
-    const t = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(620, t);
-    osc.frequency.exponentialRampToValueAtTime(860, t + 0.045);
-    gain.gain.setValueAtTime(0.085, t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.068);
-    osc.connect(gain).connect(this.ctx.destination);
-    osc.start(t);
-    osc.stop(t + 0.072);
+    // Click/tap sounds disabled by user request.
   }
 
   playSwap() {
@@ -380,6 +369,31 @@ export class SoundManager {
     sparkle.connect(sGain).connect(this.ctx.destination);
     sparkle.start(t + 0.018);
     sparkle.stop(t + 0.15);
+  }
+
+  playComboAccent(chainCombo = 2) {
+    if (!this._ready() || chainCombo < 2) return;
+    const t = this.ctx.currentTime;
+    const steps = Math.min(5, chainCombo);
+    const startIdx = Math.min(CHIME_SCALE_HZ.length - 3, Math.max(1, chainCombo - 1));
+    const lift = chainCombo >= 5 ? 1.12 : 1;
+
+    for (let i = 0; i < steps; i += 1) {
+      const idx = Math.min(CHIME_SCALE_HZ.length - 1, startIdx + i);
+      const freq = CHIME_SCALE_HZ[idx] * lift * (i === steps - 1 && chainCombo >= 4 ? 1.25 : 1);
+      const start = t + 0.04 + i * 0.045;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = i % 2 === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.03, start + 0.16);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(Math.min(0.085, 0.045 + chainCombo * 0.006), start + 0.014);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.26);
+    }
   }
 
   playLand() {
@@ -778,6 +792,110 @@ export class SoundManager {
       osc.connect(gain).connect(this.ctx.destination);
       osc.start(st);
       osc.stop(st + 0.52);
+    });
+  }
+
+  playChestCrack(opened = false) {
+    if (!this._ready()) return;
+    const t = this.ctx.currentTime;
+
+    // Layer 1: hollow wooden thunk / splinter pop
+    const wood = this.ctx.createOscillator();
+    const wGain = this.ctx.createGain();
+    wood.type = 'triangle';
+    wood.frequency.setValueAtTime(opened ? 260 : 195, t);
+    wood.frequency.exponentialRampToValueAtTime(opened ? 74 : 88, t + (opened ? 0.16 : 0.095));
+    wGain.gain.setValueAtTime(opened ? 0.24 : 0.16, t);
+    wGain.gain.exponentialRampToValueAtTime(0.001, t + (opened ? 0.19 : 0.11));
+    wood.connect(wGain).connect(this.ctx.destination);
+    wood.start(t);
+    wood.stop(t + 0.21);
+
+    // Layer 2: crisp splinter crackle noise
+    const nb = this._getNoiseBuffer();
+    if (nb) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = nb;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 1.8;
+      bp.frequency.setValueAtTime(opened ? 2200 : 1650, t);
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(opened ? 0.15 : 0.1, t);
+      nGain.gain.exponentialRampToValueAtTime(0.001, t + (opened ? 0.18 : 0.09));
+      src.connect(bp).connect(nGain).connect(this.ctx.destination);
+      src.start(t, Math.random() * 0.15, opened ? 0.2 : 0.1);
+    }
+
+    // Layer 3: sparkling gold burst when chest breaks open
+    if (opened) {
+      [783.99, 1046.5, 1318.51, 1567.98].forEach((freq, i) => {
+        const st = t + 0.03 + i * 0.04;
+        const chime = this.ctx.createOscillator();
+        const cGain = this.ctx.createGain();
+        chime.type = 'sine';
+        chime.frequency.setValueAtTime(freq, st);
+        cGain.gain.setValueAtTime(0.001, st);
+        cGain.gain.linearRampToValueAtTime(0.09, st + 0.015);
+        cGain.gain.exponentialRampToValueAtTime(0.001, st + 0.28);
+        chime.connect(cGain).connect(this.ctx.destination);
+        chime.start(st);
+        chime.stop(st + 0.3);
+      });
+    }
+  }
+
+  playIceShatter(heavy = false) {
+    if (!this._ready()) return;
+    const t = this.ctx.currentTime;
+
+    // Layer 1: bright crystalline tinkle shards
+    const pitches = heavy ? [1860, 2349, 2793, 3322] : [2093, 2637, 3136];
+    pitches.forEach((freq, i) => {
+      const st = t + i * 0.016;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, st);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.08, st + 0.09);
+      gain.gain.setValueAtTime(heavy ? 0.068 : 0.052, st);
+      gain.gain.exponentialRampToValueAtTime(0.001, st + 0.14);
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(st);
+      osc.stop(st + 0.15);
+    });
+
+    // Layer 2: sharp frosty noise snap
+    const nb = this._getNoiseBuffer();
+    if (nb) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = nb;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(4200, t);
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(heavy ? 0.1 : 0.072, t);
+      nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.085);
+      src.connect(hp).connect(nGain).connect(this.ctx.destination);
+      src.start(t, Math.random() * 0.2, 0.095);
+    }
+  }
+
+  playCrownCollect() {
+    if (!this._ready()) return;
+    const t = this.ctx.currentTime;
+    [659.25, 880, 1046.5, 1318.51, 1760].forEach((freq, i) => {
+      const st = t + i * 0.048;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = i === 4 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, st);
+      gain.gain.setValueAtTime(0.001, st);
+      gain.gain.linearRampToValueAtTime(0.11, st + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, st + 0.38);
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(st);
+      osc.stop(st + 0.4);
     });
   }
 }

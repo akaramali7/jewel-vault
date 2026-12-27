@@ -1,5 +1,16 @@
 import type { IncomingMessage, ServerResponse } from 'http';
-import { callPiApi, isValidPiIdentifier, parseBody, sendJson, setCorsHeaders } from './_utils.js';
+import {
+  callPiApi,
+  getApprovedPayment,
+  getCompletedPayment,
+  isValidPiIdentifier,
+  parseBody,
+  recordApprovedPayment,
+  recordCompletedPayment,
+  sendJson,
+  setCorsHeaders,
+  verifyCatalogPayment,
+} from './_utils.js';
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
   setCorsHeaders(res, req);
@@ -26,7 +37,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       sendJson(res, err.status || 500, {
         success: false,
         error: 'Fetch Failed',
-        message: err.message || 'Could not fetch payment details.',
+        message: 'Could not fetch payment details.',
       }, req);
       return;
     }
@@ -45,8 +56,30 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       }
 
       if (action === 'approve') {
+        const bodyCheck = verifyCatalogPayment({
+          itemId: body.itemId,
+          amount: body.amount,
+          metadata: body.metadata,
+        });
+        if (!bodyCheck.ok) {
+          sendJson(res, 400, { success: false, code: bodyCheck.code, error: 'Invalid Payment Item', message: bodyCheck.message }, req);
+          return;
+        }
+        const piPayment = await callPiApi(`/payments/${encodeURIComponent(paymentId)}`, 'GET');
+        if (piPayment && !piPayment.sandboxMock) {
+          const authCheck = verifyCatalogPayment({
+            itemId: piPayment?.metadata?.itemId,
+            amount: piPayment?.amount,
+            metadata: piPayment?.metadata,
+          });
+          if (!authCheck.ok || authCheck.item.id !== bodyCheck.item.id || authCheck.item.pricePi !== bodyCheck.item.pricePi) {
+            sendJson(res, 400, { success: false, code: 'item_mismatch', error: 'Payment Verification Failed', message: 'Payment item or amount mismatch.' }, req);
+            return;
+          }
+        }
         const result = await callPiApi(`/payments/${encodeURIComponent(paymentId)}/approve`, 'POST');
-        sendJson(res, 200, { success: true, action: 'approve', result }, req);
+        recordApprovedPayment(paymentId, bodyCheck.item);
+        sendJson(res, 200, { success: true, action: 'approve', grant: bodyCheck.item, result }, req);
         return;
       }
 
@@ -56,8 +89,15 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
           sendJson(res, 400, { success: false, error: 'Bad Request', message: 'Missing or invalid txid for completion.' }, req);
           return;
         }
+        const existing = getCompletedPayment(paymentId);
+        if (existing) {
+          sendJson(res, 200, { success: true, action: 'complete', alreadyCompleted: true, grant: existing.grant }, req);
+          return;
+        }
+        const approved = getApprovedPayment(paymentId);
         const result = await callPiApi(`/payments/${encodeURIComponent(paymentId)}/complete`, 'POST', { txid });
-        sendJson(res, 200, { success: true, action: 'complete', result }, req);
+        recordCompletedPayment(paymentId, txid, approved ? approved.grant : null);
+        sendJson(res, 200, { success: true, action: 'complete', grant: approved ? approved.grant : null, result }, req);
         return;
       }
 
@@ -69,8 +109,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       sendJson(res, err.status || 500, {
         success: false,
         error: 'Payment Action Failed',
-        message: err.message,
-        details: err.details || null,
+        message: 'Failed to process payment action.',
       }, req);
       return;
     }

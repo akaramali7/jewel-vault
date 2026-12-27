@@ -156,6 +156,10 @@ export const ASSET_KEYS = {
   boosterHammer: 'icon_booster_hammer',
   boosterShuffle: 'icon_booster_shuffle',
   boosterSwap: 'icon_booster_swap',
+  boosterLineLaser: 'icon_booster_line_laser',
+  boosterBomb: 'icon_booster_bomb',
+  boosterColorOrb: 'bomb_color',
+  iconShop: 'icon_shop_crate',
   heart: 'icon_heart',
   gemsSheet: 'gems_sheet',
   shard: 'fx_shard',
@@ -176,6 +180,9 @@ export const BOOSTER_TYPES = {
   HAMMER: 'hammer',
   SHUFFLE: 'shuffle',
   FREE_SWAP: 'freeSwap',
+  LINE_LASER: 'lineLaser',
+  BOMB: 'bomb',
+  COLOR_ORB: 'colorOrb',
 };
 
 export const ASSET_PATHS = {
@@ -279,16 +286,16 @@ export const JEWEL_TYPES = [
 ];
 
 export const TIMINGS = {
-  swapMs: 120,
-  bounceBackMs: 120,
-  popMs: 112,
-  fallPerCellMs: 36,
-  fallMinMs: 112,
-  fallMaxMs: 285,
-  fallStaggerMs: 6,
+  swapMs: 92,
+  bounceBackMs: 95,
+  popMs: 98,
+  fallPerCellMs: 30,
+  fallMinMs: 98,
+  fallMaxMs: 250,
+  fallStaggerMs: 14,
   cascadePauseMs: 0,
   hintDelayMs: 5200,
-  shuffleMs: 290,
+  shuffleMs: 260,
   swipeThresholdPx: 16,
 };
 

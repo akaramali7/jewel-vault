@@ -1,4 +1,82 @@
 import type { IncomingMessage, ServerResponse } from 'http';
+import { validatePaymentProduct } from '../src/game/config/shopConfig.js';
+
+export interface VerifiedGrant {
+  id: string;
+  type: string;
+  boosterKey?: string;
+  pricePi: number;
+  quantity: number;
+  durationMs?: number;
+}
+
+export interface ApprovedPaymentRecord {
+  paymentId: string;
+  grant: VerifiedGrant;
+  approvedAt: number;
+}
+
+export interface CompletedPaymentRecord {
+  paymentId: string;
+  txid: string;
+  grant: VerifiedGrant | null;
+  completedAt: number;
+}
+
+const MAX_PAYMENT_RECORDS = 500;
+const approvedPayments = new Map<string, ApprovedPaymentRecord>();
+const completedPayments = new Map<string, CompletedPaymentRecord>();
+
+function pruneMap<T>(map: Map<string, T>) {
+  while (map.size > MAX_PAYMENT_RECORDS) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+export function recordApprovedPayment(paymentId: string, grant: VerifiedGrant) {
+  approvedPayments.set(paymentId, {
+    paymentId,
+    grant,
+    approvedAt: Date.now(),
+  });
+  pruneMap(approvedPayments);
+}
+
+export function getApprovedPayment(paymentId: string): ApprovedPaymentRecord | null {
+  return approvedPayments.get(paymentId) || null;
+}
+
+export function recordCompletedPayment(paymentId: string, txid: string, grant: VerifiedGrant | null) {
+  completedPayments.set(paymentId, {
+    paymentId,
+    txid,
+    grant,
+    completedAt: Date.now(),
+  });
+  pruneMap(completedPayments);
+}
+
+export function getCompletedPayment(paymentId: string): CompletedPaymentRecord | null {
+  return completedPayments.get(paymentId) || null;
+}
+
+export type CatalogValidationResult =
+  | { ok: true; item: VerifiedGrant }
+  | { ok: false; code: string; message: string };
+
+export function verifyCatalogPayment(input: { itemId?: unknown; amount?: unknown; metadata?: unknown }): CatalogValidationResult {
+  const result = validatePaymentProduct(input as any);
+  if (result.ok && result.item) {
+    return { ok: true, item: result.item as VerifiedGrant };
+  }
+  return {
+    ok: false,
+    code: result.code || 'invalid_item',
+    message: result.message || 'Invalid payment product.',
+  };
+}
 
 export interface ExtendedRequest extends IncomingMessage {
   body?: any;

@@ -120,6 +120,36 @@ export const BOARD_SHAPES = {
     '01111110',
     '01111110',
   ],
+  splitH: [
+    '11111111',
+    '11111111',
+    '11111111',
+    '00000000',
+    '11111111',
+    '11111111',
+    '11111111',
+    '11111111',
+  ],
+  splitV: [
+    '11100111',
+    '11100111',
+    '11100111',
+    '11100111',
+    '11100111',
+    '11100111',
+    '11100111',
+    '11100111',
+  ],
+  twinRooms: [
+    '11111111',
+    '11111111',
+    '11100111',
+    '11100111',
+    '11111111',
+    '11111111',
+    '01111110',
+    '00111100',
+  ],
 };
 
 export const CHAPTER_INFO = [
@@ -140,10 +170,13 @@ const SHAPE_ROTATION = [
   'chamfer',
   'diamond',
   'cross',
+  'splitH',
   'hourglass',
   'courtyard',
+  'splitV',
   'bridge',
   'arch',
+  'twinRooms',
   'heart',
   'royal',
 ];
@@ -277,7 +310,9 @@ function buildLevel(id) {
     id === 95 ||
     id === 98 ||
     id === 100;
-  if (usesCrowns && (shapeKey === 'courtyard' || shapeKey === 'heart')) {
+  // Ensure crown levels always use shapes with clean unobstructed contiguous vertical drop columns
+  const nonCrownShapes = new Set(['courtyard', 'heart', 'splitH', 'splitV', 'twinRooms']);
+  if (usesCrowns && nonCrownShapes.has(shapeKey)) {
     shapeKey = posInChapter % 2 === 0 ? 'full' : 'chamfer';
   }
 

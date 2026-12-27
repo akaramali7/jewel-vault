@@ -1893,23 +1893,69 @@ function drawWorldVillageMedallion(ctx, id, w, h, isSilhouette) {
   const cy = h * 0.68;
 
   if (isSilhouette) {
-    // Mysterious deep slate-indigo silhouette with soft moonlit outline
+    // Grounded soft mist shadow beneath the island
     ctx.save();
-    ctx.shadowColor = 'rgba(130, 178, 255, 0.55)';
-    ctx.shadowBlur = 14;
-    ctx.fillStyle = '#1f283b';
+    const baseMist = ctx.createRadialGradient(cx, cy + 16, 12, cx, cy + 14, 108);
+    baseMist.addColorStop(0, 'rgba(186, 212, 238, 0.34)');
+    baseMist.addColorStop(0.55, 'rgba(116, 146, 182, 0.18)');
+    baseMist.addColorStop(1, 'rgba(60, 84, 118, 0)');
+    ctx.fillStyle = baseMist;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 16, 108, 42, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Soft misty blue-grey silhouette with subtle vertical fade
+    ctx.save();
+    ctx.shadowColor = 'rgba(205, 230, 255, 0.5)';
+    ctx.shadowBlur = 16;
+    const silGrad = ctx.createLinearGradient(cx, cy - 102, cx, cy + 36);
+    silGrad.addColorStop(0, 'rgba(104, 130, 162, 0.78)');
+    silGrad.addColorStop(0.58, 'rgba(64, 86, 116, 0.88)');
+    silGrad.addColorStop(1, 'rgba(38, 52, 74, 0.94)');
+    ctx.fillStyle = silGrad;
     drawMedallionSilhouetteShape(ctx, id, w, h);
     ctx.restore();
 
-    ctx.strokeStyle = 'rgba(205, 225, 255, 0.52)';
-    ctx.lineWidth = 2.5;
+    // Draped foreground mist bands softening the lower silhouette
+    ctx.save();
+    const mistPuffs = [
+      { x: cx - 54, y: cy + 6, rx: 56, ry: 20, a: 0.42 },
+      { x: cx + 48, y: cy + 2, rx: 58, ry: 21, a: 0.38 },
+      { x: cx - 6, y: cy + 18, rx: 72, ry: 22, a: 0.46 },
+      { x: cx + 10, y: cy - 12, rx: 46, ry: 14, a: 0.22 },
+    ];
+    mistPuffs.forEach((p) => {
+      const mg = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, p.rx);
+      mg.addColorStop(0, `rgba(225, 238, 252, ${p.a})`);
+      mg.addColorStop(0.6, `rgba(182, 206, 232, ${p.a * 0.48})`);
+      mg.addColorStop(1, 'rgba(160, 188, 220, 0)');
+      ctx.fillStyle = mg;
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, p.rx, p.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    ctx.strokeStyle = 'rgba(218, 234, 252, 0.44)';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.ellipse(cx, cy + 10, 92, 26, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy + 9, 90, 25, 0, 0, Math.PI * 2);
     ctx.stroke();
+    ctx.restore();
     return;
   }
 
-  // Vivid colored miniature island
+  // Vivid colored miniature island with soft contact shadow
+  ctx.save();
+  const sh = ctx.createRadialGradient(cx, cy + 28, 12, cx, cy + 28, 96);
+  sh.addColorStop(0, 'rgba(20, 14, 6, 0.44)');
+  sh.addColorStop(1, 'rgba(20, 14, 6, 0)');
+  ctx.fillStyle = sh;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 28, 96, 28, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
   const islandColors = {
     forest: ['#54bd4c', '#82552b'],
     frost: ['#dff7ff', '#4b82a8'],
