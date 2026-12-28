@@ -100,6 +100,7 @@ export class GameScene extends Phaser.Scene {
     this.boardBgGroup = null;
     this.underLayer = null;
     this.boardContainer = null;
+    this.portalLayer = null;
     this.overLayer = null;
     this.fxContainer = null;
     this.selectionRing = null;
@@ -359,7 +360,16 @@ export class GameScene extends Phaser.Scene {
    * Builds a custom-fitted warm wooden frame & checkerboard matching the current level's shape mask!
    */
   _rebuildBoardSurface() {
+    if (this.boardBgGroup && Array.isArray(this.boardBgGroup.list) && this.boardBgGroup.list.length > 0) {
+      this.tweens.killTweensOf(this.boardBgGroup.list);
+    }
     this.boardBgGroup.removeAll(true);
+    if (this.portalLayer) {
+      if (Array.isArray(this.portalLayer.list) && this.portalLayer.list.length > 0) {
+        this.tweens.killTweensOf(this.portalLayer.list);
+      }
+      this.portalLayer.removeAll(true);
+    }
     const { originX, originY, cellSize, rows, cols } = BOARD_CONFIG;
 
     // 1. Soft oak outer tray behind the active silhouette
@@ -469,6 +479,141 @@ export class GameScene extends Phaser.Scene {
         ease: 'Sine.easeInOut',
       });
     }
+
+    // 5. Glowing split-board portals (blue exit under upper board, red entry above lower board)
+    this._drawSplitPortals();
+  }
+
+  _getPortalCoords(row, col, isUpperSide) {
+    const { originX, originY, cellSize } = BOARD_CONFIG;
+    const x = originX + col * cellSize + cellSize / 2;
+    const y = isUpperSide
+      ? originY + (row + 1) * cellSize + 5
+      : originY + row * cellSize - 5;
+    return { x, y };
+  }
+
+  _drawSplitPortals() {
+    if (!this.engine || !this.engine.hasPortals() || !this.portalLayer) return;
+    const portals = this.engine.getPortals();
+    const isRev = Boolean(this.engine.reverseGravity);
+    const pw = 62;
+    const ph = 14;
+
+    const connectorG = this.add.graphics();
+    this.boardBgGroup.add(connectorG);
+
+    portals.forEach((p, idx) => {
+      const upperPos = this._getPortalCoords(p.exitRow, p.col, true);
+      const lowerPos = this._getPortalCoords(p.entryRow, p.col, false);
+      const span = Math.max(12, lowerPos.y - upperPos.y);
+
+      // Subtle vertical energy conduit bridging the gap from blue (upper) to red (lower)
+      const segs = Math.max(4, Math.min(12, Math.round(span / 18)));
+      for (let s = 0; s < segs; s += 1) {
+        const t0 = s / segs;
+        const t1 = (s + 1) / segs;
+        const y0 = upperPos.y + span * t0;
+        const y1 = upperPos.y + span * t1;
+        const mid = (t0 + t1) / 2;
+        const colHex = Phaser.Display.Color.Interpolate.ColorWithColor(
+          Phaser.Display.Color.ValueToColor(0x28b6ff),
+          Phaser.Display.Color.ValueToColor(0xff3b63),
+          100,
+          Math.round(mid * 100)
+        );
+        const blended = Phaser.Display.Color.GetColor(colHex.r, colHex.g, colHex.b);
+        connectorG.fillStyle(blended, 0.14);
+        connectorG.fillRect(upperPos.x - 20, y0, 40, y1 - y0 + 0.8);
+        connectorG.fillStyle(blended, 0.24);
+        connectorG.fillRect(upperPos.x - 3, y0, 6, y1 - y0 + 0.8);
+      }
+
+      // Soft pulsing directional chevron drifting through the gap
+      const dirSign = isRev ? -1 : 1;
+      const chevStart = isRev ? lowerPos.y - 16 : upperPos.y + 16;
+      const chevEnd = isRev ? upperPos.y + 16 : lowerPos.y - 16;
+      if (span >= 34) {
+        const chev = this.add.graphics();
+        chev.fillStyle(0xffffff, 0.72);
+        chev.fillTriangle(0, 6 * dirSign, -7, -3 * dirSign, 7, -3 * dirSign);
+        chev.setPosition(upperPos.x, chevStart);
+        this.boardBgGroup.add(chev);
+        this.tweens.add({
+          targets: chev,
+          y: chevEnd,
+          alpha: { from: 0.15, to: 0.75 },
+          duration: Math.max(760, Math.min(1350, span * 7)),
+          delay: (idx % 4) * 140,
+          repeat: -1,
+          ease: 'Sine.easeInOut',
+        });
+      }
+
+      // Helper to render one glowing oval portal slit on the board edge
+      const makePortal = (pos, outerCol, midCol, coreCol, phaseOffset) => {
+        const c = this.add.container(pos.x, pos.y);
+
+        // Wide ambient aura
+        const aura = this.add.graphics();
+        aura.fillStyle(outerCol, 0.24);
+        aura.fillEllipse(0, 0, pw + 18, ph + 18);
+        aura.fillStyle(outerCol, 0.36);
+        aura.fillEllipse(0, 0, pw + 8, ph + 9);
+        c.add(aura);
+
+        // Solid dark rim + bright glowing bevel ring
+        const ring = this.add.graphics();
+        ring.fillStyle(0x140d1f, 0.92);
+        ring.fillEllipse(0, 0, pw + 2, ph + 2);
+        ring.fillStyle(outerCol, 0.85);
+        ring.fillEllipse(0, 0, pw - 2, ph - 2);
+        ring.fillStyle(midCol, 0.95);
+        ring.fillEllipse(0, 0, pw - 12, ph - 6);
+        ring.fillStyle(coreCol, 0.98);
+        ring.fillEllipse(0, 0, pw - 26, Math.max(3, ph - 10));
+        ring.lineStyle(2, coreCol, 0.9);
+        ring.strokeEllipse(0, 0, pw, ph);
+        c.add(ring);
+
+        this.portalLayer.add(c);
+
+        this.tweens.add({
+          targets: aura,
+          alpha: { from: 0.65, to: 1.0 },
+          scaleX: { from: 0.94, to: 1.08 },
+          scaleY: { from: 0.92, to: 1.14 },
+          duration: 920,
+          delay: phaseOffset,
+          yoyo: true,
+          repeat: -1,
+          ease: 'Sine.easeInOut',
+        });
+      };
+
+      // Blue portal under the bottom row of the upper board
+      makePortal(upperPos, 0x169eff, 0x72e4ff, 0xf0fcff, (idx % 4) * 110);
+      // Red portal above the top row of the lower board
+      makePortal(lowerPos, 0xff2855, 0xff849e, 0xfff0f4, (idx % 4) * 110 + 180);
+    });
+  }
+
+  _spawnPortalFlash(row, col, isUpperSide) {
+    const pos = this._getPortalCoords(row, col, isUpperSide);
+    const tint = isUpperSide ? 0x5cd8ff : 0xff5478;
+    const flash = this.add.ellipse(pos.x, pos.y, 44, 12, tint, 0.9);
+    if (this.fxContainer) this.fxContainer.add(flash);
+    this.tweens.add({
+      targets: flash,
+      scaleX: 1.48,
+      scaleY: 1.85,
+      alpha: 0,
+      duration: 185,
+      ease: 'Quad.easeOut',
+      onComplete: () => {
+        if (flash.scene) flash.destroy();
+      },
+    });
   }
 
   /* =========================================================
@@ -856,6 +1001,7 @@ export class GameScene extends Phaser.Scene {
 
   _buildBoardContainers() {
     this.boardContainer = this.add.container(0, 0).setDepth(8);
+    this.portalLayer = this.add.container(0, 0).setDepth(8.5);
     this.overLayer = this.add.container(0, 0).setDepth(9);
 
     this.selectionRing = this.add.graphics().setDepth(7.5).setVisible(false);
@@ -3666,13 +3812,14 @@ export class GameScene extends Phaser.Scene {
   _applyGravityForColumns(touchedCols, chainCombo) {
     const runId = this.runId;
     let pending = 0;
+    const busyCols = new Set(touchedCols);
 
     const finishAllCols = () => {
       if (runId !== this.runId || !this.sys || !this.sys.isActive()) return;
       // Check if any Golden Crowns reached the bottom active row (including after horizontal swaps!)
       const crownExitCols = new Set();
       for (let c = 0; c < this.level.cols; c += 1) {
-        if (!touchedCols.has(c) && this.colBusy[c] > 0) continue;
+        if (!busyCols.has(c) && this.colBusy[c] > 0) continue;
         const bottom = this.engine.bottomActiveRow(c);
         if (bottom !== -1 && this.engine.isCrown(bottom, c)) {
           const sp = this.sprites[bottom][c];
@@ -3697,18 +3844,18 @@ export class GameScene extends Phaser.Scene {
       }
 
       if (crownExitCols.size > 0) {
-        // Keep colBusy strictly balanced: release non-exiting touchedCols and acquire any newly exiting cols
-        touchedCols.forEach((c) => {
+        // Keep colBusy strictly balanced: release non-exiting busyCols and acquire any newly exiting cols
+        busyCols.forEach((c) => {
           if (!crownExitCols.has(c)) this.colBusy[c] = Math.max(0, this.colBusy[c] - 1);
         });
         crownExitCols.forEach((c) => {
-          if (!touchedCols.has(c)) this.colBusy[c] += 1;
+          if (!busyCols.has(c)) this.colBusy[c] += 1;
         });
         this._applyGravityForColumns(crownExitCols, chainCombo);
         return;
       }
 
-      touchedCols.forEach((c) => {
+      busyCols.forEach((c) => {
         this.colBusy[c] = Math.max(0, this.colBusy[c] - 1);
       });
       this.activeOps = Math.max(0, this.activeOps - 1);
@@ -3756,6 +3903,202 @@ export class GameScene extends Phaser.Scene {
         },
       });
     };
+
+    const scheduleLeggedFall = (sprite, legs, colIndex) => {
+      if (!legs || legs.length === 0) return;
+      pending += 1;
+      const baseScale = sprite.getData('baseScale') || JEWEL_BASE_SCALE;
+      const isRev = Boolean(this.engine.reverseGravity);
+      const startDelay = (colIndex % 4) * TIMINGS.fallStaggerMs;
+      let totalDist = 0;
+
+      const finishSprite = (finalY) => {
+        if (sprite && sprite.active) {
+          sprite.setVisible(true);
+          sprite.setAlpha(1);
+          sprite.setCrop();
+        }
+        this.soundMgr.playLand();
+        this._smallBounceLand(sprite, finalY, Math.max(1, totalDist));
+        pending -= 1;
+        if (pending <= 0) finishAllCols();
+      };
+
+      const runLeg = (idx, isFirst) => {
+        if (runId !== this.runId || !sprite || !sprite.active) {
+          pending -= 1;
+          if (pending <= 0) finishAllCols();
+          return;
+        }
+        const leg = legs[idx];
+        const isLast = idx === legs.length - 1;
+        const fromPt = this._cellCenter(leg.fromRow, leg.fromCol);
+        let toPt = this._cellCenter(leg.toRow, leg.toCol);
+        const legDist = Math.max(
+          Math.abs(leg.toRow - leg.fromRow),
+          Math.abs(leg.toCol - leg.fromCol)
+        );
+        totalDist += Math.max(1, legDist);
+
+        // If emerging from a portal, teleport straight to the entry portal slit and pop open!
+        if (leg.exitPortal) {
+          const entryIsUpper = isRev;
+          const entryPos = this._getPortalCoords(leg.exitPortal.row, leg.exitPortal.col, entryIsUpper);
+          sprite.setPosition(entryPos.x, entryPos.y);
+          sprite.setCrop();
+          sprite.setVisible(true);
+          sprite.setScale(baseScale * 0.56, baseScale * 0.14);
+          sprite.setAlpha(0.32);
+          this._spawnPortalFlash(leg.exitPortal.row, leg.exitPortal.col, entryIsUpper);
+
+          const emergeDuration = Phaser.Math.Clamp(
+            85 + legDist * TIMINGS.fallPerCellMs,
+            95,
+            TIMINGS.fallMaxMs
+          );
+          this.tweens.add({
+            targets: sprite,
+            x: toPt.x,
+            y: toPt.y,
+            scaleX: legDist >= 1 ? baseScale * 0.92 : baseScale,
+            scaleY: legDist >= 1 ? baseScale * 1.1 : baseScale,
+            alpha: 1,
+            duration: emergeDuration,
+            ease: legDist >= 1 ? 'Quad.easeIn' : 'Back.easeOut',
+            onComplete: () => {
+              if (isLast) {
+                finishSprite(toPt.y);
+              } else {
+                runLeg(idx + 1, false);
+              }
+            },
+          });
+          return;
+        }
+
+        // If entering a portal, travel all the way to the exit portal slit and shrink in!
+        if (leg.enterPortal) {
+          const exitIsUpper = !isRev;
+          const exitPos = this._getPortalCoords(leg.enterPortal.row, leg.enterPortal.col, exitIsUpper);
+          toPt = exitPos;
+
+          const travelDist = Math.max(
+            0.5,
+            Math.hypot(toPt.x - fromPt.x, toPt.y - fromPt.y) / BOARD_CONFIG.cellSize
+          );
+          const preDuration = Phaser.Math.Clamp(
+            70 + travelDist * TIMINGS.fallPerCellMs,
+            80,
+            TIMINGS.fallMaxMs
+          );
+
+          if (travelDist >= 1.4 && !leg.isDiag && sprite.active) {
+            sprite.setScale(baseScale * 0.92, baseScale * 1.08);
+          }
+
+          this.tweens.add({
+            targets: sprite,
+            x: toPt.x,
+            y: toPt.y,
+            scaleX: baseScale * 0.56,
+            scaleY: baseScale * 0.1,
+            alpha: 0.14,
+            duration: preDuration,
+            delay: isFirst ? startDelay : 0,
+            ease: 'Quad.easeIn',
+            onUpdate: () => {
+              if (leg.fromRow < 0 || leg.fromRow >= this.level.rows) {
+                this._applyBoardClipToSprite(sprite);
+              }
+            },
+            onComplete: () => {
+              this._spawnPortalFlash(leg.enterPortal.row, leg.enterPortal.col, exitIsUpper);
+              if (isLast) {
+                finishSprite(toPt.y);
+              } else {
+                runLeg(idx + 1, false);
+              }
+            },
+          });
+          return;
+        }
+
+        // Standard vertical or diagonal move leg (no portal crossing on this leg)
+        const moveDuration = leg.isDiag
+          ? Phaser.Math.Clamp(TIMINGS.fallMinMs + 28, 95, 165)
+          : Phaser.Math.Clamp(
+              TIMINGS.fallMinMs + legDist * TIMINGS.fallPerCellMs,
+              TIMINGS.fallMinMs,
+              TIMINGS.fallMaxMs
+            );
+
+        if (legDist >= 2 && !leg.isDiag && sprite.active) {
+          sprite.setScale(baseScale * 0.9, baseScale * 1.12);
+        }
+
+        this.tweens.add({
+          targets: sprite,
+          x: toPt.x,
+          y: toPt.y,
+          duration: moveDuration,
+          delay: isFirst ? startDelay : 0,
+          ease: leg.isDiag ? 'Cubic.easeOut' : 'Quad.easeIn',
+          onUpdate: () => {
+            if (leg.fromRow < 0 || leg.fromRow >= this.level.rows) {
+              this._applyBoardClipToSprite(sprite);
+            }
+          },
+          onComplete: () => {
+            if (isLast) {
+              finishSprite(toPt.y);
+            } else {
+              runLeg(idx + 1, false);
+            }
+          },
+        });
+      };
+
+      runLeg(0, true);
+    };
+
+    if (this.engine.hasPortals()) {
+      const { moves, spawns, affectedCols } = this.engine.applyGravityAndRefillWithPortals(chainCombo);
+
+      // Acquire colBusy symmetrically for any neighboring columns pulled via diagonal fill
+      affectedCols.forEach((c) => {
+        if (!busyCols.has(c)) {
+          busyCols.add(c);
+          this.colBusy[c] += 1;
+        }
+      });
+
+      // Snapshot moving sprite references before mutating this.sprites so diagonal/cross-column
+      // shifts never overwrite an unmoved sprite reference.
+      const spriteMap = new Map();
+      moves.forEach(({ fromRow, fromCol }) => {
+        spriteMap.set(`${fromRow},${fromCol}`, this.sprites[fromRow][fromCol]);
+        this.sprites[fromRow][fromCol] = null;
+      });
+
+      moves.forEach(({ fromRow, fromCol, toRow, toCol, legs }) => {
+        const sprite = spriteMap.get(`${fromRow},${fromCol}`);
+        this.sprites[toRow][toCol] = sprite || null;
+        if (!sprite) return;
+        scheduleLeggedFall(sprite, legs, toCol);
+      });
+
+      spawns.forEach(({ spawnRow, spawnCol, toRow, toCol, type, legs }) => {
+        const start = this._cellCenter(spawnRow, spawnCol);
+        const sprite = this._createCellSprite(type, toRow, toCol, start.x, start.y);
+        this.sprites[toRow][toCol] = sprite;
+        if (!sprite) return;
+        this._applyBoardClipToSprite(sprite);
+        scheduleLeggedFall(sprite, legs, toCol);
+      });
+
+      if (pending === 0) finishAllCols();
+      return;
+    }
 
     touchedCols.forEach((c) => {
       const { moves, spawns } = this.engine.applyGravityForColumn(c, chainCombo);

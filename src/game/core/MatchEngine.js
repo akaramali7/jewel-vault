@@ -27,6 +27,9 @@ export class MatchEngine {
     this.chestHp = [];
     this.crownCols = new Set();
     this.reverseGravity = false;
+    this.portals = [];
+    this.exitPortalMap = new Map();
+    this.entryPortalMap = new Map();
   }
 
   randomType() {
@@ -90,6 +93,88 @@ export class MatchEngine {
     return bottom;
   }
 
+  topActiveRow(c) {
+    for (let r = 0; r < this.rows; r += 1) {
+      if (this.mask[r][c] === 1) return r;
+    }
+    return -1;
+  }
+
+  /**
+   * Detects vertical gap portal pairs from the board mask.
+   * For every column, whenever an active row is separated from a lower active row by
+   * one or more inactive cells, records a portal pair { col, exitRow, entryRow, gapSize }.
+   */
+  computePortals() {
+    const portals = [];
+    const exitMap = new Map();
+    const entryMap = new Map();
+
+    for (let c = 0; c < this.cols; c += 1) {
+      let lastActive = -1;
+      for (let r = 0; r < this.rows; r += 1) {
+        if (this.mask[r] && this.mask[r][c] === 1) {
+          if (lastActive !== -1 && r - lastActive > 1) {
+            const portal = {
+              col: c,
+              exitRow: lastActive,
+              entryRow: r,
+              gapSize: r - lastActive - 1,
+            };
+            portals.push(portal);
+            exitMap.set(`${lastActive},${c}`, portal);
+            entryMap.set(`${r},${c}`, portal);
+          }
+          lastActive = r;
+        }
+      }
+    }
+
+    this.portals = portals;
+    this.exitPortalMap = exitMap;
+    this.entryPortalMap = entryMap;
+    return portals;
+  }
+
+  getPortals() {
+    return this.portals || [];
+  }
+
+  hasPortals() {
+    return Boolean(this.portals && this.portals.length > 0);
+  }
+
+  /**
+   * Returns the next active row opposite to the fall direction (jumping across portal gaps),
+   * or -1 if at the spawn edge of the column.
+   */
+  getPrevInFallDir(r, c) {
+    const step = this.reverseGravity ? 1 : -1;
+    let cur = r + step;
+    while (cur >= 0 && cur < this.rows) {
+      if (this.mask[cur] && this.mask[cur][c] === 1) return cur;
+      cur += step;
+    }
+    return -1;
+  }
+
+  /**
+   * Returns the first active row at the spawn edge of column `c` (top of upper board
+   * in normal gravity; bottom of lower board in reverse gravity).
+   */
+  topSpawnRow(c) {
+    return this.reverseGravity ? this.bottomActiveRow(c) : this.topActiveRow(c);
+  }
+
+  isMovablePiece(r, c) {
+    return (
+      this.isActive(r, c) &&
+      this.grid[r][c] !== null &&
+      !this.isStaticBlocker(r, c) &&
+      this.locks[r][c] === 0
+    );
+  }
+
   /**
    * Generates a valid board matching the level config (mask, ice, chests, crowns, locks, stones, moss).
    * Guarantees zero starting matches and at least one valid move.
@@ -106,6 +191,7 @@ export class MatchEngine {
     this.specials = Array.from({ length: this.rows }, () => Array(this.cols).fill(SPECIAL_TYPES.NONE));
     this.crownCols = new Set();
     this.reverseGravity = Boolean(levelConfig && levelConfig.reverseGravity);
+    this.computePortals();
 
     if (levelConfig) {
       (levelConfig.ice || []).forEach(([r, c, layers]) => {
@@ -480,9 +566,16 @@ export class MatchEngine {
 
   /**
    * Standard global gravity & refill (kept for headless testing & single-call use).
-   * Respects holes, stones, chests, and locked jewels per column segment.
+   * Respects holes, stones, chests, and locked jewels.
+   * On split boards (boards with vertical gap portals), routes gravity seamlessly through
+   * portals as one column, spawns new gems only at the top active edge of the upper board,
+   * and uses diagonal filling around fixed blockers so no empty cells remain.
    */
   applyGravityAndRefill(cascadeDepth = 0) {
+    if (this.hasPortals()) {
+      return this.applyGravityAndRefillWithPortals(cascadeDepth);
+    }
+
     const moves = [];
     const spawns = [];
 
@@ -493,6 +586,311 @@ export class MatchEngine {
     }
 
     return { moves, spawns };
+  }
+
+  /**
+   * Portal-aware board gravity for split boards.
+   * - Straight vertical flow crosses inactive gaps through portals as one single column.
+   * - New gems spawn strictly at the spawn edge (top of the upper board in normal gravity).
+   * - When a column is blocked by a stone/chest/lock, empty cells beneath fill diagonally
+   *   from neighboring columns (preferring direct non-portal diagonals before portal diagonals).
+   * - Static blockers (stones, chests, heavy chests) and locked gems never move.
+   * - Returns { moves, spawns, affectedCols } where each entry carries clean animation `legs`.
+   */
+  applyGravityAndRefillWithPortals(cascadeDepth = 0) {
+    const dir = this.reverseGravity ? -1 : 1; // +1 = falling down, -1 = floating up
+    const prevDir = -dir;
+    const pieces = Array.from({ length: this.rows }, () => Array(this.cols).fill(null));
+    const allPieces = [];
+    const affectedCols = new Set();
+    const spawnCountByCol = Array(this.cols).fill(0);
+
+    // Initialize piece trackers for every existing movable piece on the board.
+    for (let r = 0; r < this.rows; r += 1) {
+      for (let c = 0; c < this.cols; c += 1) {
+        if (this.isMovablePiece(r, c)) {
+          const piece = {
+            isSpawn: false,
+            startRow: r,
+            startCol: c,
+            row: r,
+            col: c,
+            type: this.grid[r][c],
+            special: this.specials[r][c] || SPECIAL_TYPES.NONE,
+            steps: [],
+          };
+          pieces[r][c] = piece;
+          allPieces.push(piece);
+        }
+      }
+    }
+
+    const movePiece = (fromR, fromC, toR, toC, isPortal) => {
+      const piece = pieces[fromR][fromC];
+      pieces[toR][toC] = piece;
+      pieces[fromR][fromC] = null;
+
+      this.grid[toR][toC] = this.grid[fromR][fromC];
+      this.grid[fromR][fromC] = null;
+      this.specials[toR][toC] = this.specials[fromR][fromC];
+      this.specials[fromR][fromC] = SPECIAL_TYPES.NONE;
+
+      piece.row = toR;
+      piece.col = toC;
+      piece.steps.push({
+        fromRow: fromR,
+        fromCol: fromC,
+        toRow: toR,
+        toCol: toC,
+        viaPortal: Boolean(isPortal),
+        isDiag: fromC !== toC,
+      });
+
+      affectedCols.add(fromC);
+      affectedCols.add(toC);
+    };
+
+    const spawnAtEdge = (r, c) => {
+      const type = this._pickRefillType(r, c, cascadeDepth);
+      spawnCountByCol[c] += 1;
+      const spawnRow = r - dir * spawnCountByCol[c];
+      this.grid[r][c] = type;
+      this.specials[r][c] = SPECIAL_TYPES.NONE;
+      const piece = {
+        isSpawn: true,
+        startRow: spawnRow,
+        startCol: c,
+        row: r,
+        col: c,
+        type,
+        special: SPECIAL_TYPES.NONE,
+        steps: [],
+      };
+      pieces[r][c] = piece;
+      allPieces.push(piece);
+      affectedCols.add(c);
+    };
+
+    // Row iteration orders
+    const bottomToTop = [];
+    for (let r = this.rows - 1; r >= 0; r -= 1) bottomToTop.push(r);
+    const fallOrderRows = dir === 1 ? bottomToTop : bottomToTop.slice().reverse();
+
+    const maxIters = this.rows * this.cols * 8;
+    let diagParity = 0;
+
+    for (let iter = 0; iter < maxIters; iter += 1) {
+      // Pass A: Straight vertical collapse (single column through portals!)
+      let straightMoved = false;
+      for (let pass = 0; pass < this.rows * 2; pass += 1) {
+        let anyInPass = false;
+        for (let i = 0; i < fallOrderRows.length; i += 1) {
+          const r = fallOrderRows[i];
+          for (let c = 0; c < this.cols; c += 1) {
+            if (!this.isActive(r, c) || this.grid[r][c] !== null) continue;
+            const prevR = this.getPrevInFallDir(r, c);
+            if (prevR !== -1 && this.isMovablePiece(prevR, c)) {
+              const isPortal = Math.abs(r - prevR) > 1;
+              movePiece(prevR, c, r, c, isPortal);
+              anyInPass = true;
+              straightMoved = true;
+            }
+          }
+        }
+        if (!anyInPass) break;
+      }
+
+      if (straightMoved) continue;
+
+      // Pass B: Spawn strictly at the top active row (bottom active row in reverse gravity)
+      let spawned = false;
+      for (let c = 0; c < this.cols; c += 1) {
+        const edgeR = this.topSpawnRow(c);
+        if (edgeR !== -1 && this.isActive(edgeR, c) && this.grid[edgeR][c] === null) {
+          spawnAtEdge(edgeR, c);
+          spawned = true;
+        }
+      }
+      if (spawned) continue;
+
+      // Pass C: Diagonal fill around fixed blockers (prefer direct non-portal diagonals first)
+      let diagMoved = false;
+      const sideOrder = diagParity % 2 === 0 ? [-1, 1] : [1, -1];
+
+      // C1: Direct (adjacent-row) diagonal fills
+      for (let i = 0; i < fallOrderRows.length && !diagMoved; i += 1) {
+        const r = fallOrderRows[i];
+        const adjPrevR = r + prevDir;
+        if (adjPrevR < 0 || adjPrevR >= this.rows) continue;
+        for (let c = 0; c < this.cols && !diagMoved; c += 1) {
+          if (!this.isActive(r, c) || this.grid[r][c] !== null) continue;
+          for (let s = 0; s < sideOrder.length; s += 1) {
+            const sc = c + sideOrder[s];
+            if (this.isMovablePiece(adjPrevR, sc)) {
+              movePiece(adjPrevR, sc, r, c, false);
+              diagMoved = true;
+              diagParity += 1;
+              break;
+            }
+          }
+        }
+      }
+
+      // C2: Portal-bridged diagonal fills (e.g., cell immediately beneath a stone on exit row)
+      if (!diagMoved) {
+        for (let i = 0; i < fallOrderRows.length && !diagMoved; i += 1) {
+          const r = fallOrderRows[i];
+          for (let c = 0; c < this.cols && !diagMoved; c += 1) {
+            if (!this.isActive(r, c) || this.grid[r][c] !== null) continue;
+            const prevR = this.getPrevInFallDir(r, c);
+            if (prevR === -1 || Math.abs(r - prevR) <= 1) continue;
+            for (let s = 0; s < sideOrder.length; s += 1) {
+              const sc = c + sideOrder[s];
+              if (this.isMovablePiece(prevR, sc)) {
+                movePiece(prevR, sc, r, c, true);
+                diagMoved = true;
+                diagParity += 1;
+                break;
+              }
+            }
+          }
+        }
+      }
+
+      if (diagMoved) continue;
+
+      // Pass D: Safety net for completely walled-off pockets (cannot be reached from top or diagonals)
+      let pocketFilled = false;
+      for (let i = 0; i < fallOrderRows.length; i += 1) {
+        const r = fallOrderRows[i];
+        for (let c = 0; c < this.cols; c += 1) {
+          if (this.isActive(r, c) && this.grid[r][c] === null) {
+            spawnAtEdge(r, c);
+            pocketFilled = true;
+            break;
+          }
+        }
+        if (pocketFilled) break;
+      }
+      if (!pocketFilled) break;
+    }
+
+    // Compress each piece's step list into clean animation legs (merging straight runs,
+    // preserving diagonal bends and explicit exit->entry portal transitions).
+    const buildLegs = (piece) => {
+      const legs = [];
+      let curLeg = null;
+
+      const startPt = { row: piece.startRow, col: piece.startCol };
+      if (piece.steps.length === 0) {
+        // Spawned directly at the top edge and stayed there
+        if (piece.isSpawn) {
+          legs.push({
+            fromRow: piece.startRow,
+            fromCol: piece.startCol,
+            toRow: piece.row,
+            toCol: piece.col,
+            enterPortal: null,
+            exitPortal: null,
+            isDiag: false,
+          });
+        }
+        return legs;
+      }
+
+      for (let i = 0; i < piece.steps.length; i += 1) {
+        const st = piece.steps[i];
+        if (st.viaPortal) {
+          if (curLeg) {
+            curLeg.enterPortal = { row: st.fromRow, col: st.fromCol };
+            legs.push(curLeg);
+            curLeg = null;
+          } else {
+            legs.push({
+              fromRow: i === 0 ? startPt.row : st.fromRow,
+              fromCol: i === 0 ? startPt.col : st.fromCol,
+              toRow: st.fromRow,
+              toCol: st.fromCol,
+              enterPortal: { row: st.fromRow, col: st.fromCol },
+              exitPortal: null,
+              isDiag: false,
+            });
+          }
+          curLeg = {
+            fromRow: st.toRow,
+            fromCol: st.toCol,
+            toRow: st.toRow,
+            toCol: st.toCol,
+            enterPortal: null,
+            exitPortal: { row: st.toRow, col: st.toCol },
+            isDiag: false,
+          };
+        } else if (st.isDiag) {
+          if (curLeg) {
+            legs.push(curLeg);
+            curLeg = null;
+          }
+          legs.push({
+            fromRow: i === 0 ? startPt.row : st.fromRow,
+            fromCol: i === 0 ? startPt.col : st.fromCol,
+            toRow: st.toRow,
+            toCol: st.toCol,
+            enterPortal: null,
+            exitPortal: null,
+            isDiag: true,
+          });
+        } else if (curLeg && !curLeg.isDiag && curLeg.toCol === st.toCol && curLeg.toRow === st.fromRow) {
+          curLeg.toRow = st.toRow;
+        } else {
+          if (curLeg) legs.push(curLeg);
+          curLeg = {
+            fromRow: i === 0 ? startPt.row : st.fromRow,
+            fromCol: i === 0 ? startPt.col : st.fromCol,
+            toRow: st.toRow,
+            toCol: st.toCol,
+            enterPortal: null,
+            exitPortal: null,
+            isDiag: false,
+          };
+        }
+      }
+
+      if (curLeg) legs.push(curLeg);
+      return legs;
+    };
+
+    const moves = [];
+    const spawns = [];
+
+    for (let i = 0; i < allPieces.length; i += 1) {
+      const piece = allPieces[i];
+      if (!piece.isSpawn && piece.startRow === piece.row && piece.startCol === piece.col) {
+        continue;
+      }
+      const legs = buildLegs(piece);
+      if (piece.isSpawn) {
+        spawns.push({
+          col: piece.col,
+          spawnCol: piece.startCol,
+          spawnRow: piece.startRow,
+          toRow: piece.row,
+          toCol: piece.col,
+          type: piece.type,
+          legs,
+        });
+      } else {
+        moves.push({
+          fromRow: piece.startRow,
+          fromCol: piece.startCol,
+          col: piece.startCol,
+          toRow: piece.row,
+          toCol: piece.col,
+          legs,
+        });
+      }
+    }
+
+    return { moves, spawns, affectedCols };
   }
 
   /**
