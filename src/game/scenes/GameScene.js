@@ -480,7 +480,7 @@ export class GameScene extends Phaser.Scene {
       });
     }
 
-    // 5. Glowing split-board portals (blue exit under upper board, red entry above lower board)
+    // 5. Minimal static split-board portal lines (blue on upper bottom edge, pink on lower top edge)
     this._drawSplitPortals();
   }
 
@@ -488,127 +488,78 @@ export class GameScene extends Phaser.Scene {
     const { originX, originY, cellSize } = BOARD_CONFIG;
     const x = originX + col * cellSize + cellSize / 2;
     const y = isUpperSide
-      ? originY + (row + 1) * cellSize + 5
-      : originY + row * cellSize - 5;
+      ? originY + (row + 1) * cellSize + 3
+      : originY + row * cellSize - 3;
     return { x, y };
   }
 
   _drawSplitPortals() {
     if (!this.engine || !this.engine.hasPortals() || !this.portalLayer) return;
     const portals = this.engine.getPortals();
-    const isRev = Boolean(this.engine.reverseGravity);
-    const pw = 62;
-    const ph = 14;
+    const { originX, cellSize } = BOARD_CONFIG;
+    const lineH = 3;
+    const edgePad = 6;
 
-    const connectorG = this.add.graphics();
-    this.boardBgGroup.add(connectorG);
+    // Group contiguous column segments sharing the same facing edge row so each edge is one clean line.
+    const drawGroupedEdgeLines = (entries, colorHex) => {
+      const byRow = new Map();
+      entries.forEach(({ row, col }) => {
+        if (!byRow.has(row)) byRow.set(row, []);
+        byRow.get(row).push(col);
+      });
 
-    portals.forEach((p, idx) => {
-      const upperPos = this._getPortalCoords(p.exitRow, p.col, true);
-      const lowerPos = this._getPortalCoords(p.entryRow, p.col, false);
-      const span = Math.max(12, lowerPos.y - upperPos.y);
+      const g = this.add.graphics();
+      g.fillStyle(colorHex, 0.58);
 
-      // Subtle vertical energy conduit bridging the gap from blue (upper) to red (lower)
-      const segs = Math.max(4, Math.min(12, Math.round(span / 18)));
-      for (let s = 0; s < segs; s += 1) {
-        const t0 = s / segs;
-        const t1 = (s + 1) / segs;
-        const y0 = upperPos.y + span * t0;
-        const y1 = upperPos.y + span * t1;
-        const mid = (t0 + t1) / 2;
-        const colHex = Phaser.Display.Color.Interpolate.ColorWithColor(
-          Phaser.Display.Color.ValueToColor(0x28b6ff),
-          Phaser.Display.Color.ValueToColor(0xff3b63),
-          100,
-          Math.round(mid * 100)
-        );
-        const blended = Phaser.Display.Color.GetColor(colHex.r, colHex.g, colHex.b);
-        connectorG.fillStyle(blended, 0.14);
-        connectorG.fillRect(upperPos.x - 20, y0, 40, y1 - y0 + 0.8);
-        connectorG.fillStyle(blended, 0.24);
-        connectorG.fillRect(upperPos.x - 3, y0, 6, y1 - y0 + 0.8);
-      }
+      byRow.forEach((cols, row) => {
+        const sorted = cols.slice().sort((a, b) => a - b);
+        let runStart = sorted[0];
+        let runEnd = sorted[0];
 
-      // Soft pulsing directional chevron drifting through the gap
-      const dirSign = isRev ? -1 : 1;
-      const chevStart = isRev ? lowerPos.y - 16 : upperPos.y + 16;
-      const chevEnd = isRev ? upperPos.y + 16 : lowerPos.y - 16;
-      if (span >= 34) {
-        const chev = this.add.graphics();
-        chev.fillStyle(0xffffff, 0.72);
-        chev.fillTriangle(0, 6 * dirSign, -7, -3 * dirSign, 7, -3 * dirSign);
-        chev.setPosition(upperPos.x, chevStart);
-        this.boardBgGroup.add(chev);
-        this.tweens.add({
-          targets: chev,
-          y: chevEnd,
-          alpha: { from: 0.15, to: 0.75 },
-          duration: Math.max(760, Math.min(1350, span * 7)),
-          delay: (idx % 4) * 140,
-          repeat: -1,
-          ease: 'Sine.easeInOut',
-        });
-      }
+        const flushRun = () => {
+          const x = originX + runStart * cellSize + edgePad;
+          const w = (runEnd - runStart + 1) * cellSize - edgePad * 2;
+          const isUpper = colorHex === 0x4fc3ff;
+          const y = this._getPortalCoords(row, runStart, isUpper).y - lineH / 2;
+          g.fillRoundedRect(x, y, w, lineH, lineH / 2);
+        };
 
-      // Helper to render one glowing oval portal slit on the board edge
-      const makePortal = (pos, outerCol, midCol, coreCol, phaseOffset) => {
-        const c = this.add.container(pos.x, pos.y);
+        for (let i = 1; i < sorted.length; i += 1) {
+          if (sorted[i] === runEnd + 1) {
+            runEnd = sorted[i];
+          } else {
+            flushRun();
+            runStart = sorted[i];
+            runEnd = sorted[i];
+          }
+        }
+        flushRun();
+      });
 
-        // Wide ambient aura
-        const aura = this.add.graphics();
-        aura.fillStyle(outerCol, 0.24);
-        aura.fillEllipse(0, 0, pw + 18, ph + 18);
-        aura.fillStyle(outerCol, 0.36);
-        aura.fillEllipse(0, 0, pw + 8, ph + 9);
-        c.add(aura);
+      this.portalLayer.add(g);
+    };
 
-        // Solid dark rim + bright glowing bevel ring
-        const ring = this.add.graphics();
-        ring.fillStyle(0x140d1f, 0.92);
-        ring.fillEllipse(0, 0, pw + 2, ph + 2);
-        ring.fillStyle(outerCol, 0.85);
-        ring.fillEllipse(0, 0, pw - 2, ph - 2);
-        ring.fillStyle(midCol, 0.95);
-        ring.fillEllipse(0, 0, pw - 12, ph - 6);
-        ring.fillStyle(coreCol, 0.98);
-        ring.fillEllipse(0, 0, pw - 26, Math.max(3, ph - 10));
-        ring.lineStyle(2, coreCol, 0.9);
-        ring.strokeEllipse(0, 0, pw, ph);
-        c.add(ring);
-
-        this.portalLayer.add(c);
-
-        this.tweens.add({
-          targets: aura,
-          alpha: { from: 0.65, to: 1.0 },
-          scaleX: { from: 0.94, to: 1.08 },
-          scaleY: { from: 0.92, to: 1.14 },
-          duration: 920,
-          delay: phaseOffset,
-          yoyo: true,
-          repeat: -1,
-          ease: 'Sine.easeInOut',
-        });
-      };
-
-      // Blue portal under the bottom row of the upper board
-      makePortal(upperPos, 0x169eff, 0x72e4ff, 0xf0fcff, (idx % 4) * 110);
-      // Red portal above the top row of the lower board
-      makePortal(lowerPos, 0xff2855, 0xff849e, 0xfff0f4, (idx % 4) * 110 + 180);
-    });
+    drawGroupedEdgeLines(
+      portals.map((p) => ({ row: p.exitRow, col: p.col })),
+      0x4fc3ff
+    );
+    drawGroupedEdgeLines(
+      portals.map((p) => ({ row: p.entryRow, col: p.col })),
+      0xff6fa0
+    );
   }
 
   _spawnPortalFlash(row, col, isUpperSide) {
     const pos = this._getPortalCoords(row, col, isUpperSide);
-    const tint = isUpperSide ? 0x5cd8ff : 0xff5478;
-    const flash = this.add.ellipse(pos.x, pos.y, 44, 12, tint, 0.9);
+    const tint = isUpperSide ? 0x4fc3ff : 0xff6fa0;
+    const w = BOARD_CONFIG.cellSize - 14;
+    const flash = this.add.rectangle(pos.x, pos.y, w, 4, tint, 0.52);
     if (this.fxContainer) this.fxContainer.add(flash);
     this.tweens.add({
       targets: flash,
-      scaleX: 1.48,
-      scaleY: 1.85,
       alpha: 0,
-      duration: 185,
+      scaleY: 1.5,
+      duration: 135,
       ease: 'Quad.easeOut',
       onComplete: () => {
         if (flash.scene) flash.destroy();
