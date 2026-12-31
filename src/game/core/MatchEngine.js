@@ -1047,20 +1047,25 @@ export class MatchEngine {
 
   /**
    * Shuffles only free regular matchable jewels (preserves bombs, color bombs, crowns, chests, stones, holes, and locks!).
+   * Guarantees zero immediate matches and at least one valid swap move when any swappable pair exists.
    */
   shuffleBoard() {
     const coords = [];
     const pool = [];
+    const freeSet = new Set();
     for (let r = 0; r < this.rows; r += 1) {
       for (let c = 0; c < this.cols; c += 1) {
         if (this.isMatchable(r, c) && this.locks[r][c] === 0 && !this.isBomb(r, c)) {
           coords.push([r, c]);
           pool.push(this.grid[r][c]);
+          freeSet.add(`${r},${c}`);
         }
       }
     }
 
-    for (let attempt = 0; attempt < 30; attempt += 1) {
+    if (coords.length === 0) return this.grid;
+
+    for (let attempt = 0; attempt < 40; attempt += 1) {
       for (let i = pool.length - 1; i > 0; i -= 1) {
         const j = Math.floor(Math.random() * (i + 1));
         [pool[i], pool[j]] = [pool[j], pool[i]];
@@ -1073,13 +1078,88 @@ export class MatchEngine {
       }
     }
 
-    // Fallback: re-fill only free regular cells safely
-    for (let attempt = 0; attempt < 20; attempt += 1) {
+    // Fallback 1: Conflict-free random re-coloring of free cells
+    const fillMatchFree = () => {
       coords.forEach(([r, c]) => {
-        this.grid[r][c] = this.randomType();
+        this.grid[r][c] = null;
       });
+      coords.forEach(([r, c]) => {
+        const safe = [];
+        for (let t = 0; t < this.jewelCount; t += 1) {
+          if (!this._wouldMatchAt(r, c, t)) safe.push(t);
+        }
+        this.grid[r][c] =
+          safe.length > 0 ? safe[Math.floor(Math.random() * safe.length)] : this.randomType();
+      });
+    };
+
+    for (let attempt = 0; attempt < 25; attempt += 1) {
+      fillMatchFree();
       if (this.findMatches().length === 0 && this.findValidMoves().length > 0) {
         return this.grid;
+      }
+    }
+
+    // Fallback 2: Deterministic constructive valid-move injection on a match-free grid.
+    // Find any 4 free cells where swapping A <-> B aligns A with two neighbors in a row or column.
+    fillMatchFree();
+    const isFree = (r, c) => freeSet.has(`${r},${c}`);
+    const patterns = [
+      // Horizontal 3-in-a-row after vertical swap of middle or end
+      (r, c) => [[r, c], [r + 1, c], [r, c - 1], [r, c + 1]],
+      (r, c) => [[r, c], [r - 1, c], [r, c - 1], [r, c + 1]],
+      (r, c) => [[r, c], [r + 1, c], [r, c + 1], [r, c + 2]],
+      (r, c) => [[r, c], [r - 1, c], [r, c + 1], [r, c + 2]],
+      // Vertical 3-in-a-row after horizontal swap
+      (r, c) => [[r, c], [r, c + 1], [r - 1, c], [r + 1, c]],
+      (r, c) => [[r, c], [r, c - 1], [r - 1, c], [r + 1, c]],
+      (r, c) => [[r, c], [r, c + 1], [r + 1, c], [r + 2, c]],
+      (r, c) => [[r, c], [r, c - 1], [r + 1, c], [r + 2, c]],
+    ];
+
+    outer: for (let r = 0; r < this.rows; r += 1) {
+      for (let c = 0; c < this.cols; c += 1) {
+        for (let p = 0; p < patterns.length; p += 1) {
+          const [a, b, q1, q2] = patterns[p](r, c);
+          if (
+            !isFree(a[0], a[1]) ||
+            !isFree(b[0], b[1]) ||
+            !isFree(q1[0], q1[1]) ||
+            !isFree(q2[0], q2[1])
+          ) {
+            continue;
+          }
+          for (let t = 0; t < this.jewelCount; t += 1) {
+            const origB = this.grid[b[0]][b[1]];
+            const origQ1 = this.grid[q1[0]][q1[1]];
+            const origQ2 = this.grid[q2[0]][q2[1]];
+            this.grid[b[0]][b[1]] = null;
+            this.grid[q1[0]][q1[1]] = null;
+            this.grid[q2[0]][q2[1]] = null;
+            const okB = !this._wouldMatchAt(b[0], b[1], t);
+            this.grid[b[0]][b[1]] = t;
+            const okQ1 = !this._wouldMatchAt(q1[0], q1[1], t);
+            this.grid[q1[0]][q1[1]] = t;
+            const okQ2 = !this._wouldMatchAt(q2[0], q2[1], t);
+            this.grid[q2[0]][q2[1]] = t;
+            if (okB && okQ1 && okQ2) {
+              // Ensure A has a different safe color
+              for (let alt = 0; alt < this.jewelCount; alt += 1) {
+                if (alt === t) continue;
+                this.grid[a[0]][a[1]] = null;
+                if (!this._wouldMatchAt(a[0], a[1], alt)) {
+                  this.grid[a[0]][a[1]] = alt;
+                  if (this.findMatches().length === 0 && this.findValidMoves().length > 0) {
+                    break outer;
+                  }
+                }
+              }
+            }
+            this.grid[b[0]][b[1]] = origB;
+            this.grid[q1[0]][q1[1]] = origQ1;
+            this.grid[q2[0]][q2[1]] = origQ2;
+          }
+        }
       }
     }
 

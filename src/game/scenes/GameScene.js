@@ -189,6 +189,7 @@ export class GameScene extends Phaser.Scene {
     this.scale.on(Phaser.Scale.Events.RESIZE, this._layout, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.scale.off(Phaser.Scale.Events.RESIZE, this._layout, this);
+      BOARD_CONFIG.rows = 8;
       this.runId += 1;
       this._clearModal();
       this._clearHandGuide();
@@ -979,7 +980,8 @@ export class GameScene extends Phaser.Scene {
     const topWorld = sprite.y - texH * sy * sprite.originY;
     const bottomWorld = sprite.y + texH * sy * (1 - sprite.originY);
     const boardTop = BOARD_CONFIG.originY - 4;
-    const boardBottom = BOARD_CONFIG.originY + BOARD_CONFIG.innerSize + 4;
+    const boardHeight = (this.level?.rows || BOARD_CONFIG.rows) * BOARD_CONFIG.cellSize;
+    const boardBottom = BOARD_CONFIG.originY + boardHeight + 4;
 
     if (topWorld >= boardTop && bottomWorld <= boardBottom) {
       sprite.setVisible(true);
@@ -1185,7 +1187,8 @@ export class GameScene extends Phaser.Scene {
       .setDepth(12);
 
     // Big dramatic combo & bomb callout across center of the board
-    const boardMidY = BOARD_CONFIG.originY + BOARD_CONFIG.innerSize / 2 - 20;
+    const boardH = (this.level?.rows || BOARD_CONFIG.rows) * BOARD_CONFIG.cellSize;
+    const boardMidY = BOARD_CONFIG.originY + boardH / 2 - 20;
     this.toastText = this.add
       .text(VIEWPORT.centerX, boardMidY, '', {
         fontFamily: FONTS.display,
@@ -1332,6 +1335,9 @@ export class GameScene extends Phaser.Scene {
     this.level = this.isDaily
       ? buildDailyChallengeConfig(this.dailyDateKey)
       : getLevelConfig(this.levelIndex);
+    BOARD_CONFIG.rows = this.level.rows || 8;
+    this._boardOrigin = { x: BOARD_CONFIG.originX, y: BOARD_CONFIG.originY };
+    this._pendingBoardRelayout = false;
     this.engine = new MatchEngine(this.level.rows, this.level.cols, this.level.jewelCount);
     this.engine.generateBoard(this.level);
 
@@ -1510,9 +1516,13 @@ export class GameScene extends Phaser.Scene {
       if (this.level && this.level.isTimed) {
         this._startDailyTimer();
       }
-      this._scheduleHint();
-      if (!this.isDaily && this.level.id === 1 && !this.hasSwappedOnce) {
-        this._showFirstMoveHandGuide();
+      if (this.engine && this.engine.findValidMoves().length === 0) {
+        this._performShuffle();
+      } else {
+        this._scheduleHint();
+        if (!this.isDaily && this.level.id === 1 && !this.hasSwappedOnce) {
+          this._showFirstMoveHandGuide();
+        }
       }
     };
     this._onPreLevelStart = onStart;
@@ -3215,7 +3225,8 @@ export class GameScene extends Phaser.Scene {
       this._triggerScreenFlash(flashCol, flashAlpha, Math.min(320, 180 + chainCombo * 26));
       if (chainCombo >= 3) {
         const boardCx = BOARD_CONFIG.originX + BOARD_CONFIG.innerSize / 2;
-        const boardCy = BOARD_CONFIG.originY + BOARD_CONFIG.innerSize / 2;
+        const boardH = (this.level?.rows || BOARD_CONFIG.rows) * BOARD_CONFIG.cellSize;
+        const boardCy = BOARD_CONFIG.originY + boardH / 2;
         this._spawnLightRays(boardCx, boardCy, flashCol, Math.min(14, 8 + chainCombo), 340, 440);
       }
     }
@@ -3251,7 +3262,8 @@ export class GameScene extends Phaser.Scene {
       this._showToast(t('game.combos.brilliant'));
       this.cameras.main.shake(120, 0.004);
       const boardCx = BOARD_CONFIG.originX + BOARD_CONFIG.innerSize / 2;
-      const boardCy = BOARD_CONFIG.originY + BOARD_CONFIG.innerSize / 2;
+      const boardH = (this.level?.rows || BOARD_CONFIG.rows) * BOARD_CONFIG.cellSize;
+      const boardCy = BOARD_CONFIG.originY + boardH / 2;
       this._spawnLightRays(boardCx, boardCy, 0xffe46b, 10, 260, 380);
     } else if (maxCluster === 4) {
       this._showToast(t('game.combos.great'));
@@ -3305,13 +3317,16 @@ export class GameScene extends Phaser.Scene {
    */
   _spawnSweepingLaser(row, col, isHorizontal, tintHex, thickness = 1.0, stepMs = 25) {
     const center = this._cellCenter(row, col);
-    const beamX = isHorizontal ? BOARD_CONFIG.originX + BOARD_CONFIG.innerSize / 2 : center.x;
-    const beamY = isHorizontal ? center.y : BOARD_CONFIG.originY + BOARD_CONFIG.innerSize / 2;
+    const boardW = (this.level?.cols || BOARD_CONFIG.cols) * BOARD_CONFIG.cellSize;
+    const boardH = (this.level?.rows || BOARD_CONFIG.rows) * BOARD_CONFIG.cellSize;
+    const beamSpan = isHorizontal ? boardW : boardH;
+    const beamX = isHorizontal ? BOARD_CONFIG.originX + boardW / 2 : center.x;
+    const beamY = isHorizontal ? center.y : BOARD_CONFIG.originY + boardH / 2;
 
     // Outer radiant colored beam
     const beam = this.add.image(beamX, beamY, ASSET_KEYS.beam);
     beam.setBlendMode('ADD').setTint(tintHex);
-    beam.setDisplaySize(BOARD_CONFIG.innerSize + 64, 72 * thickness);
+    beam.setDisplaySize(beamSpan + 64, 72 * thickness);
     if (!isHorizontal) beam.setAngle(90);
     const fullScaleY = beam.scaleY;
     beam.setAlpha(0.95);
@@ -3320,7 +3335,7 @@ export class GameScene extends Phaser.Scene {
     // Blazing white inner core beam
     const core = this.add.image(beamX, beamY, ASSET_KEYS.beam);
     core.setBlendMode('ADD').setTint(0xffffff);
-    core.setDisplaySize(BOARD_CONFIG.innerSize + 64, 24 * thickness);
+    core.setDisplaySize(beamSpan + 64, 24 * thickness);
     if (!isHorizontal) core.setAngle(90);
     const coreFullScaleY = core.scaleY;
     core.setAlpha(0.98);
@@ -3329,8 +3344,8 @@ export class GameScene extends Phaser.Scene {
     // Sweeping comet heads traveling from origin to both ends of the row/column
     const minCoord = isHorizontal ? BOARD_CONFIG.originX - 12 : BOARD_CONFIG.originY - 12;
     const maxCoord = isHorizontal
-      ? BOARD_CONFIG.originX + BOARD_CONFIG.innerSize + 12
-      : BOARD_CONFIG.originY + BOARD_CONFIG.innerSize + 12;
+      ? BOARD_CONFIG.originX + boardW + 12
+      : BOARD_CONFIG.originY + boardH + 12;
     const spanCells = isHorizontal
       ? Math.max(col, this.level.cols - 1 - col)
       : Math.max(row, this.level.rows - 1 - row);
@@ -4226,8 +4241,15 @@ export class GameScene extends Phaser.Scene {
 
     this.time.delayedCall(TIMINGS.shuffleMs + 120, () => {
       if (runId !== this.runId || !this.sys || !this.sys.isActive()) return;
-      this.state = STATE.IDLE;
-      this._scheduleHint();
+      const postMatches = this.engine ? this.engine.findMatches() : [];
+      if (postMatches.length > 0) {
+        this._resolveMatches(postMatches, 1);
+      } else if (this.engine && this.engine.findValidMoves().length === 0) {
+        this._performShuffle();
+      } else {
+        this.state = STATE.IDLE;
+        this._scheduleHint();
+      }
     });
   }
 
@@ -4576,7 +4598,8 @@ export class GameScene extends Phaser.Scene {
 
   _showToast(message) {
     if (!this.toastText) return;
-    const baseY = BOARD_CONFIG.originY + BOARD_CONFIG.innerSize / 2 - 20;
+    const boardH = (this.level?.rows || BOARD_CONFIG.rows) * BOARD_CONFIG.cellSize;
+    const baseY = BOARD_CONFIG.originY + boardH / 2 - 20;
     this.tweens.killTweensOf(this.toastText);
     this.toastText.setFontSize('50px').setText(message).setAlpha(0).setY(baseY + 20);
     fitText(this.toastText, VIEWPORT.width - 60, 22);

@@ -150,6 +150,50 @@ export const BOARD_SHAPES = {
     '01111110',
     '00111100',
   ],
+  // Expanded >=56-cell boards (no section smaller than 8x4) for levels 63-100
+  splitHBig: [
+    '11111111',
+    '11111111',
+    '11111111',
+    '11111111',
+    '00000000',
+    '11111111',
+    '11111111',
+    '11111111',
+    '11111111',
+  ],
+  diamondBig: [
+    '00111100',
+    '01111110',
+    '11111111',
+    '11111111',
+    '11111111',
+    '11111111',
+    '11111111',
+    '01111110',
+    '00111100',
+  ],
+  crossBig: [
+    '01111110',
+    '01111110',
+    '11111111',
+    '11111111',
+    '11111111',
+    '11111111',
+    '01111110',
+    '01111110',
+  ],
+  hourglassBig: [
+    '11111111',
+    '11111111',
+    '01111110',
+    '01111110',
+    '01111110',
+    '01111110',
+    '01111110',
+    '11111111',
+    '11111111',
+  ],
 };
 
 export const CHAPTER_INFO = [
@@ -188,8 +232,8 @@ function parseMask(shapeKey) {
 
 function getActiveCells(mask) {
   const cells = [];
-  for (let r = 0; r < 8; r += 1) {
-    for (let c = 0; c < 8; c += 1) {
+  for (let r = 0; r < mask.length; r += 1) {
+    for (let c = 0; c < mask[r].length; c += 1) {
       if (mask[r][c] === 1) cells.push([r, c]);
     }
   }
@@ -211,6 +255,8 @@ function pickUniqueCells(candidates, count, excludeSet, seed) {
 }
 
 function isCellAdjacentToActive(mask, r, c) {
+  const rows = mask.length;
+  const cols = mask[0].length;
   const dirs = [
     [-1, 0],
     [1, 0],
@@ -220,7 +266,7 @@ function isCellAdjacentToActive(mask, r, c) {
   return dirs.reduce((acc, [dr, dc]) => {
     const nr = r + dr;
     const nc = c + dc;
-    if (nr >= 0 && nr < 8 && nc >= 0 && nc < 8 && mask[nr][nc] === 1) return acc + 1;
+    if (nr >= 0 && nr < rows && nc >= 0 && nc < cols && mask[nr][nc] === 1) return acc + 1;
     return acc;
   }, 0);
 }
@@ -230,11 +276,12 @@ function isCellAdjacentToActive(mask, r, c) {
  * with a clean unobstructed vertical path to the column's lowest active row.
  */
 function pickCrownCells(mask, count, excludeSet, seed) {
+  const rows = mask.length;
   const validCols = [];
   for (let c = 1; c <= 6; c += 1) {
     let topRow = -1;
     let bottomRow = -1;
-    for (let r = 0; r < 8; r += 1) {
+    for (let r = 0; r < rows; r += 1) {
       if (mask[r][c] === 1) {
         if (topRow === -1) topRow = r;
         bottomRow = r;
@@ -298,7 +345,7 @@ function buildLevel(id) {
   else if (id === 81) shapeKey = 'full';
   else if (id === 100) shapeKey = 'royal';
 
-  // Ensure crown levels never use courtyard (which has central mid-column holes)
+  // Ensure crown levels never use courtyard/split/heart (which have mid-column holes or narrow tips)
   const usesCrowns =
     (id >= 31 && id <= 40) ||
     id === 48 ||
@@ -310,15 +357,59 @@ function buildLevel(id) {
     id === 95 ||
     id === 98 ||
     id === 100;
-  // Ensure crown levels always use shapes with clean unobstructed contiguous vertical drop columns
-  const nonCrownShapes = new Set(['courtyard', 'heart', 'splitH', 'splitV', 'twinRooms']);
+  const nonCrownShapes = new Set([
+    'courtyard',
+    'heart',
+    'splitH',
+    'splitV',
+    'twinRooms',
+    'splitHBig',
+    'hourglassBig',
+    'bridge',
+  ]);
   if (usesCrowns && nonCrownShapes.has(shapeKey)) {
     shapeKey = posInChapter % 2 === 0 ? 'full' : 'chamfer';
   }
 
+  // Upgrade levels 63+ to >=56 playable cells with no section smaller than 8x4 (split sections connected via portals)
+  if (id >= 63) {
+    const bigMap = {
+      splitH: 'splitHBig',
+      splitV: 'splitHBig',
+      twinRooms: 'courtyard',
+      hourglass: 'hourglassBig',
+      diamond: 'diamondBig',
+      cross: 'crossBig',
+      heart: 'chamfer',
+    };
+    if (bigMap[shapeKey]) {
+      shapeKey = bigMap[shapeKey];
+    }
+  }
+
   const mask = parseMask(shapeKey);
+  const rows = mask.length;
+  const cols = mask[0].length;
   const activeCells = getActiveCells(mask);
   const exclude = new Set();
+
+  // Detect whether this board has any vertical split/gap (portals)
+  let hasPortals = false;
+  for (let c = 0; c < cols && !hasPortals; c += 1) {
+    let seen = false;
+    let gap = false;
+    for (let r = 0; r < rows; r += 1) {
+      if (mask[r][c] === 1) {
+        if (gap) {
+          hasPortals = true;
+          break;
+        }
+        seen = true;
+      } else if (seen) {
+        gap = true;
+      }
+    }
+  }
 
   const ice = []; // [r, c, layers]
   const chests = []; // [r, c, hp]
@@ -329,28 +420,39 @@ function buildLevel(id) {
   const goals = [];
 
   // Safe inner candidates for static objects (always keep >=3 adjacent active cells)
-  const innerCandidates = activeCells.filter(([r, c]) => r >= 1 && r <= 6 && c >= 1 && c <= 6 && isCellAdjacentToActive(mask, r, c) >= 3);
+  const innerCandidates = activeCells.filter(
+    ([r, c]) => r >= 1 && r <= rows - 2 && c >= 1 && c <= 6 && isCellAdjacentToActive(mask, r, c) >= 3
+  );
 
   // 1. Place crowns first so their drop columns remain completely unobstructed by stones
   let crownCols = new Set();
   if (usesCrowns) {
-    const crownCount = isBreather
+    let crownCount = isBreather
       ? 2
       : isMilestone
         ? Math.min(4, 2 + Math.floor(id / 35))
         : Math.min(4, 1 + Math.floor((posInChapter + 1) / 3) + (id > 60 ? 1 : 0));
+    if (id >= 63) {
+      // Medium-difficulty crown count: 2 on breather/early/arch, 3 on harder crown levels
+      crownCount = id === 68 || id === 92 || id === 95 || id === 100 ? 2 : isBreather ? 2 : 3;
+    }
     const picked = pickCrownCells(mask, crownCount, exclude, id * 17);
     picked.cells.forEach((cell) => crowns.push(cell));
     crownCols = picked.cols;
   }
 
   // 2. Place indestructible stone walls (introduced at Lv 61; never inside crown columns!)
+  // On levels 63+, strictly cap fixed stones to at most 10% of playable cells.
   const usesStones = (id >= 61 && id <= 70) || id === 74 || id === 79 || id === 86 || id === 93 || id === 97 || id === 100;
   if (usesStones) {
     const stoneCandidates = innerCandidates.filter(
-      ([r, c]) => !crownCols.has(c) && r >= 2 && r <= 5 && c >= 1 && c <= 6
+      ([r, c]) => !crownCols.has(c) && r >= 2 && r <= rows - 3 && c >= 1 && c <= 6
     );
-    const stoneCount = isBreather ? 2 : Math.min(6, 2 + Math.floor((posInChapter + 1) / 3));
+    let stoneCount = isBreather ? 2 : Math.min(6, 2 + Math.floor((posInChapter + 1) / 3));
+    if (id >= 63) {
+      if (id === 68) stoneCount = 3;
+      stoneCount = Math.min(stoneCount, Math.floor(activeCells.length * 0.1));
+    }
     pickUniqueCells(stoneCandidates, stoneCount, exclude, id * 23).forEach((cell) => stones.push(cell));
   }
 
@@ -367,13 +469,22 @@ function buildLevel(id) {
 
   if (usesHeavyChests || usesChests) {
     const chestPool = innerCandidates.filter(([r, c]) => !crownCols.has(c));
-    const chestCount = isBreather
+    let chestCount = isBreather
       ? 2
       : id === 100
         ? 4
         : isMilestone
           ? Math.min(6, 4 + (usesHeavyChests ? 1 : 0))
           : Math.min(6, 2 + Math.floor(posInChapter / 2));
+    if (id >= 63) {
+      if (id === 64) chestCount = 6;
+      else if (id === 71 || id === 72) chestCount = 6;
+      else if (id === 74) chestCount = 4;
+      else if (id === 75) chestCount = 3;
+      else if (id === 78) chestCount = 3;
+      else if (id === 80) chestCount = 6;
+      else if (id === 89 || id === 99) chestCount = 5;
+    }
     const chosenChests = pickUniqueCells(chestPool, chestCount, exclude, id * 31);
     chosenChests.forEach(([r, c], idx) => {
       const hp = usesHeavyChests && (!usesChests || idx % 2 === 0) ? 3 : 2;
@@ -387,16 +498,24 @@ function buildLevel(id) {
 
   if (usesDoubleIce || usesThinIce) {
     const icePool = activeCells.filter(
-      ([r, c]) => !exclude.has(`${r},${c}`) && r >= 1 && r <= 6 && c >= 0 && c <= 7
+      ([r, c]) => !exclude.has(`${r},${c}`) && r >= 1 && r <= rows - 2 && c >= 0 && c <= 7
     );
     const hasHeavyCombo = chests.length > 0 && crowns.length > 0;
-    const iceCount = hasHeavyCombo
+    let iceCount = hasHeavyCombo
       ? 8
       : isBreather
         ? 6
         : isMilestone
           ? Math.min(18, 10 + Math.floor(difficulty * 8))
           : Math.min(16, 6 + Math.floor(posInChapter * 0.9) + (id > 50 ? 2 : 0));
+    if (id >= 63 && usesDoubleIce) {
+      if (id === 66) iceCount = 6;
+      else if (id === 76) iceCount = 10;
+      else if (id === 85) iceCount = 6;
+      else if (id === 94) iceCount = 9;
+      else if (id === 97) iceCount = 7;
+      else if (id === 100) iceCount = 8;
+    }
     pickUniqueCells(icePool, iceCount, exclude, id * 43).forEach(([r, c], idx) => {
       const layers = usesDoubleIce && (id >= 43 || idx % 2 === 0) ? 2 : 1;
       ice.push([r, c, layers]);
@@ -407,9 +526,15 @@ function buildLevel(id) {
   const usesLocks = (id >= 51 && id <= 60) || id === 65 || id === 75 || id === 84 || id === 93 || id === 98 || id === 100;
   if (usesLocks) {
     const lockPool = activeCells.filter(
-      ([r, c]) => !exclude.has(`${r},${c}`) && !crownCols.has(c) && r >= 1 && r <= 6
+      ([r, c]) => !exclude.has(`${r},${c}`) && !crownCols.has(c) && r >= 1 && r <= rows - 2
     );
-    const lockCount = isBreather ? 3 : Math.min(10, 4 + Math.floor(posInChapter * 0.6));
+    let lockCount = isBreather ? 3 : Math.min(10, 4 + Math.floor(posInChapter * 0.6));
+    if (id >= 63) {
+      if (id === 65) lockCount = 6;
+      else if (id === 75) lockCount = 5;
+      else if (id === 84) lockCount = 6;
+      else if (id === 98) lockCount = 6;
+    }
     pickUniqueCells(lockPool, lockCount, exclude, id * 59).forEach((cell) => locks.push(cell));
   }
 
@@ -417,9 +542,17 @@ function buildLevel(id) {
   const usesMoss = (id >= 81 && id <= 90) || id === 95 || id === 99 || id === 100;
   if (usesMoss) {
     const mossPool = activeCells.filter(
-      ([r, c]) => !exclude.has(`${r},${c}`) && r >= 2 && r <= 6 && c >= 1 && c <= 6
+      ([r, c]) => !exclude.has(`${r},${c}`) && r >= 2 && r <= rows - 2 && c >= 1 && c <= 6
     );
-    const mossCount = isBreather ? 4 : Math.min(10, 4 + Math.floor(posInChapter * 0.6));
+    let mossCount = isBreather ? 4 : Math.min(10, 4 + Math.floor(posInChapter * 0.6));
+    if (id >= 63 && !usesCrowns && chests.length === 0 && ice.length === 0 && locks.length === 0) {
+      // Pure moss levels: dense moss patches paired with a gem-collect goal for medium pacing
+      mossCount = Math.min(14, 12 + (posInChapter % 3));
+    } else if (id === 88) {
+      mossCount = 6;
+    } else if (id === 89 || id === 99) {
+      mossCount = 7;
+    }
     pickUniqueCells(mossPool, mossCount, exclude, id * 71).forEach((cell) => moss.push(cell));
   }
 
@@ -442,7 +575,11 @@ function buildLevel(id) {
   }
 
   const isEarlyColorTier = id <= SPAWN_TUNING.earlyLevelMax;
-  const jewelCount = isEarlyColorTier ? SPAWN_TUNING.earlyJewelCount : SPAWN_TUNING.standardJewelCount;
+  let jewelCount = isEarlyColorTier ? SPAWN_TUNING.earlyJewelCount : SPAWN_TUNING.standardJewelCount;
+  // Rule 2: Use at most 5 gem colors on split or small boards (< 64 cells) for levels 63+
+  if (id >= 63 && (hasPortals || activeCells.length < 64)) {
+    jewelCount = Math.min(jewelCount, 5);
+  }
   const scoreFactor = isEarlyColorTier ? SPAWN_TUNING.earlyScoreFactor : SPAWN_TUNING.lateScoreFactor;
   const collectFactor = isEarlyColorTier ? SPAWN_TUNING.earlyCollectFactor : SPAWN_TUNING.lateCollectFactor;
 
@@ -454,13 +591,22 @@ function buildLevel(id) {
       : id <= 10
         ? 11 + id
         : Math.min(34, 16 + Math.floor(difficulty * 18) + (isMilestone ? 4 : 0));
-    const collectCount = Math.round(baseCollect * collectFactor);
+    let collectCount = Math.round(baseCollect * collectFactor);
+    if (id === 67) collectCount = 31;
+    else if (id === 70) collectCount = 34;
     if (id % 3 === 1 && id <= 10) {
       const scoreTarget = (1800 + id * 190) * scoreFactor;
       goals.push({ type: 'score', target: Math.round(scoreTarget / 100) * 100 });
     } else {
       goals.push({ type: 'collect', jewelType: gemType, target: collectCount });
     }
+  } else if (id >= 63 && goals.length === 1 && goals[0].type === 'moss') {
+    // Pair single-goal moss levels (81-83, 86-87, 90) with a collect goal so moves stay balanced
+    goals.push({
+      type: 'collect',
+      jewelType: id % jewelCount,
+      target: jewelCount >= 6 ? 25 : 28,
+    });
   } else if (id >= 61 && id <= 70 && goals.length === 0) {
     goals.push({
       type: 'collect',
@@ -491,7 +637,54 @@ function buildLevel(id) {
   const earlyBonus = id <= 10 ? 4 : 0;
   const hardTrim = id > 10 && !isBreather ? Math.floor(difficulty * 3) : 0;
   const moveTrim = isEarlyColorTier && !isBreather ? SPAWN_TUNING.earlyMoveTrim : hardTrim;
-  const moves = Math.max(18, Math.min(46, neededMoves + earlyBonus + 2 - moveTrim));
+  let moves = Math.max(18, Math.min(46, neededMoves + earlyBonus + 2 - moveTrim));
+
+  // Fine-tuned medium-difficulty move budgets for levels 63-100 (targeting 35%-75% win rate)
+  if (id >= 63) {
+    const moveOverrides63Plus = {
+      63: 19,
+      64: 13,
+      65: 17,
+      66: 39,
+      67: 20,
+      68: 25,
+      69: 22,
+      70: 19,
+      71: 12,
+      72: 12,
+      73: 18,
+      74: 14,
+      75: 19,
+      76: 27,
+      77: 23,
+      78: 33,
+      79: 26,
+      80: 12,
+      81: 22,
+      82: 17,
+      83: 22,
+      84: 14,
+      85: 24,
+      86: 20,
+      87: 18,
+      88: 30,
+      89: 15,
+      90: 18,
+      91: 15,
+      92: 23,
+      93: 19,
+      94: 23,
+      95: 39,
+      96: 20,
+      97: 35,
+      98: 32,
+      99: 19,
+      100: 38,
+    };
+    if (moveOverrides63Plus[id]) {
+      moves = moveOverrides63Plus[id];
+    }
+  }
 
   // Score & 1-3 star thresholds scaled smoothly by color count, moves & gradual difficulty
   const scoreGoal = goals.find((g) => g.type === 'score');
@@ -511,8 +704,8 @@ function buildLevel(id) {
     isBreather,
     isMilestone,
     shape: shapeKey,
-    rows: 8,
-    cols: 8,
+    rows,
+    cols,
     jewelCount,
     moves,
     targetScore: star1,
